@@ -1,59 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {setup} from './fixtures.mjs';
+import {setup,MockDocument} from './fixtures.mjs';
 import {ID,defaultPolicies} from '../scripts/model.js';
-import {createRecord,saveRecord,nativeFolder,meta,versionOf,synchronizeOwnership,folderIdOf} from '../scripts/store.js';
+import {createRecord,saveRecord,nativeFolder,meta,versionOf,folderIdOf,provisionDiaries,saveDiary} from '../scripts/store.js';
+import {migrateIndependentAccess} from '../scripts/independent.js';
+globalThis.ui={notifications:{warn(){}}};
+const player=id=>{game.users.get('gm').active=false;game.user=game.users.get(id);};
+for(const id of ['p','t'])test(`${id} creates and edits with no GM, no folder and no ownership writes`,async()=>{
+ setup();player(id);const requests=[],create=JournalEntry.create;JournalEntry.create=async(data,options)=>{requests.push(data);assert.equal(data.ownership,undefined);return create(data,options);};
+ const doc=await createRecord({name:'Offline',section:'characters'},'<p>First</p>');assert.equal(requests.length,1);assert.equal(folderIdOf(doc),null);assert.equal(meta(doc).ownershipPending,false);const update=doc.update.bind(doc);doc.update=async(change,options)=>{assert.equal(change.ownership,undefined);assert.equal(Object.hasOwn(change,'folder'),false);return update(change,options);};
+ await saveRecord(doc,{...meta(doc),name:'Edited',folderId:''},'<p>Second</p>',versionOf(doc));assert.equal(doc.pages[0].text.content,'<p>Second</p>');assert.equal(doc.name,'Edited');
+});
+test('existing native owners edit without GM regardless of section policies or pending legacy flags',async()=>{
+ const {setRules}=setup();await nativeFolder('world');const doc=await createRecord({name:'Shared',section:'world'},'<p>Before</p>');doc.ownership.p=3;meta(doc).ownershipPending=true;const rules=defaultPolicies();rules.world={1:0,2:0};setRules(rules);player('p');await saveRecord(doc,{...meta(doc),name:'Updated',folderId:folderIdOf(doc)},'<p>After</p>',versionOf(doc));assert.equal(doc.pages[0].text.content,'<p>After</p>');
+});
+test('native page restrictions are enforced without sending drafts to any GM',async()=>{
+ setup();const doc=await createRecord({name:'Pages',section:'world'},'');doc.ownership.p=3;doc.pages[0].ownership={default:-1,p:2};player('p');await assert.rejects(()=>saveRecord(doc,{...meta(doc),name:'No'},'Private draft',versionOf(doc)),/страницы/);assert.equal(doc.pages[0].text.content,'');
+});
+test('one-time upgrade grants editing to existing readers, preserves hidden entries/pages and unrelated documents',async()=>{
+ setup();await provisionDiaries();const shared=await createRecord({name:'Shared',section:'world'},'<p>Keep</p>'),secret=await createRecord({name:'Secret',section:'world'},'Secret'),partial=await createRecord({name:'Partial',section:'world'},'Visible');secret.ownership={default:0,gm:3};await partial.createEmbeddedDocuments('JournalEntryPage',[{name:'GM secret',type:'text',ownership:{default:0,gm:3},text:{content:'Hidden'}}]);
+ const other=new MockDocument({name:'Outside',ownership:{default:2}});game.journal.push(other);const privateDiary=game.journal.find(d=>meta(d)?.ownerId==='p'),before=structuredClone(privateDiary.ownership);
+ const result=await migrateIndependentAccess();assert(result.updated>=2);assert(result.restricted>0);assert.equal(shared.ownership.p,3);assert.equal(secret.ownership.p,undefined);assert.equal(partial.ownership.p,2);assert.equal(other.ownership.default,2);assert.deepEqual(privateDiary.ownership,before);assert.equal(meta(shared).accessMode,'manual');assert.equal(shared.pages[0].text.content,'<p>Keep</p>');
+ const permissions=game.settings.get('core','permissions');assert.deepEqual(permissions.JOURNAL_CREATE,[2,3,4,1]);assert.deepEqual(permissions.ACTOR_CREATE,[4]);assert.equal(game.settings.get(ID,'policies').world[1],3);const version=versionOf(shared);await migrateIndependentAccess();assert.equal(versionOf(shared),version);
+});
+test('upgrade repairs visible page OBSERVER grants for native journal owners while retaining explicitly closed pages',async()=>{
+ setup();const doc=await createRecord({name:'Owned',section:'world'},'');doc.pages[0].ownership={default:-1,t:2,p:0};await migrateIndependentAccess();assert.equal(doc.pages[0].ownership.t,3);assert.equal(doc.pages[0].ownership.p,0);player('t');await saveRecord(doc,{...meta(doc),name:'Now editable'},'Saved offline',versionOf(doc));assert.equal(doc.pages[0].text.content,'Saved offline');
+});
+test('after the upgrade, manual ownership choices and core permission changes are never rewritten on reconnect',async()=>{
+ setup();const doc=await createRecord({name:'Shared',section:'world'},'');await migrateIndependentAccess();doc.ownership.p=0;await game.settings.set('core','permissions',{JOURNAL_CREATE:[4]});await migrateIndependentAccess();assert.equal(doc.ownership.p,0);assert.deepEqual(game.settings.get('core','permissions').JOURNAL_CREATE,[4]);
+});
+test('private diary author edits offline while other players stay denied',async()=>{
+ setup();await provisionDiaries();const doc=game.journal.find(d=>meta(d)?.ownerId==='p');player('p');const page=await saveDiary(doc,null,{name:'Day'},'Personal',versionOf(doc));await saveDiary(doc,page,{name:'Day updated'},'Personal edit',versionOf(doc));player('t');await assert.rejects(()=>saveDiary(doc,page,{name:'No'},'',versionOf(doc)),/только его автор/);
+});
 
-async function offline({acceptGrants=false,sectionRoot=true,creator='t'}={}){
-  const env=setup(),rules=defaultPolicies();rules.characters={1:3,2:3};env.setRules(rules);
-  if(sectionRoot)await nativeFolder('characters');
-  const notices=[];globalThis.ui={notifications:{info:message=>notices.push(message)}};
-  const gm=game.users.get('gm');gm.active=false;game.user=game.users.get(creator);
-  JournalEntry.canUserCreate=()=>true;const create=JournalEntry.create,requests=[];
-  JournalEntry.create=async(data,options)=>{
-    requests.push(data);const doc=await create(acceptGrants?data:{...data,ownership:{default:0,[game.user.id]:3}},options),update=doc.update.bind(doc);
-    doc.update=async(changes,options)=>{
-      if(game.user.role!==4&&(changes.ownership||Object.keys(changes).some(k=>k.startsWith('ownership.'))))throw new Error('GM-only ownership');
-      return update(changes,options);
-    };return doc;
-  };
-  return {...env,gm,notices,requests};
-}
-for(const creator of ['p','t'])test(`without GM, ${creator} creates and edits immediately even when ownership is stripped`,async()=>{
-  const {notices,requests}=await offline({creator});
-  const doc=await createRecord({name:'Offline journal',section:'characters'},'<p>First</p>');assert.equal(requests.length,1);assert.equal(doc.ownership[creator],3);assert.equal(meta(doc).ownershipPending,true);assert.equal(meta(doc).creatorId,creator);
-  await saveRecord(doc,{...meta(doc),name:'Offline edit'},'<p>Second</p>',versionOf(doc));assert.equal(doc.name,'Offline edit');assert.equal(doc.pages[0].text.content,'<p>Second</p>');assert.equal(meta(doc).ownershipPending,true);assert.equal(notices.length,1);
+test('legacy pending upgrade validates the real owner and current section permissions',async()=>{
+ for(const invalid of ['gm-author','not-owner','revoked']){
+  const {setRules}=setup(),doc=await createRecord({name:'Legacy pending',section:'world'},'Private');doc.ownership={default:0,t:3};Object.assign(meta(doc),{accessMode:'section',ownershipPending:true,creatorId:invalid==='gm-author'?'gm':invalid==='not-owner'?'p':'t',rolePolicy:{1:3,2:3},managedOwnership:{default:3}});
+  if(invalid==='revoked'){const rules=defaultPolicies();rules.world={1:0,2:0};setRules(rules);}
+  await migrateIndependentAccess();assert.equal(doc.ownership.p,undefined);assert.equal(meta(doc).ownershipPending,false);assert.equal(meta(doc).accessMode,'manual');assert.equal(doc.pages[0].text.content,'Private');
+ }
 });
-test('if native create accepts grants, everyone receives the configured ownership immediately without a GM',async()=>{
-  const {notices}=await offline({acceptGrants:true,creator:'p'});const doc=await createRecord({name:'Shared',section:'characters'},'');
-  assert.deepEqual(doc.ownership,{default:0,gm:3,p:3,t:3});assert.equal(meta(doc).ownershipPending,false);assert.equal(notices.length,0);
-  game.user=game.users.get('t');await saveRecord(doc,{...meta(doc),name:'Edited by another owner'},'<p>Shared edit</p>',versionOf(doc));assert.equal(doc.pages[0].text.content,'<p>Shared edit</p>');
+test('readers are never promoted to owners of journals with hidden GM secret blocks',async()=>{
+ for(const html of ['<section class="secret"><p>GM secret</p></section>','<section class="s&#101;cret">Encoded secret</section>']){
+  setup();const doc=await createRecord({name:'Partially public',section:'world'},html);await migrateIndependentAccess();assert.equal(doc.ownership.p,2);assert.equal(doc.pages[0].text.content,html);
+ }
 });
-test('no section folder is required: create at root and organize automatically when GM joins',async()=>{
-  const {gm}=await offline({sectionRoot:false});const a=await createRecord({name:'A',section:'characters'},'<p>A</p>'),b=await createRecord({name:'B',section:'characters'},'<p>B</p>');
-  assert.equal(folderIdOf(a),null);assert.equal(meta(a).folderPending,true);let batches=0;const update=JournalEntry.updateDocuments;JournalEntry.updateDocuments=async changes=>{batches++;return update(changes);};
-  gm.active=true;game.user=gm;await synchronizeOwnership();assert.equal(batches,1);assert(folderIdOf(a));assert.equal(folderIdOf(a),folderIdOf(b));assert.equal(meta(a).folderPending,false);assert.equal(meta(a).ownershipPending,false);assert.equal(a.ownership.p,3);assert.equal(a.ownership.t,3);assert.equal(a.pages[0].text.content,'<p>A</p>');
-  await synchronizeOwnership();assert.equal(batches,1);
-});
-test('deferred grants use current GM settings and ignore the submitted role policy and ownership snapshot',async()=>{
-  const {gm,setRules}=await offline();const doc=await createRecord({name:'Pending',section:'characters'},'');
-  meta(doc).rolePolicy={1:3,2:3};meta(doc).managedOwnership={default:3,p:3,t:3};const rules=defaultPolicies();rules.characters={1:0,2:3};setRules(rules);
-  gm.active=true;game.user=gm;await synchronizeOwnership();assert.equal(doc.ownership.p,0);assert.equal(doc.ownership.t,3);assert.equal(doc.ownership.default,0);assert.equal(meta(doc).accessMode,'section');assert.equal(meta(doc).ownershipPending,false);
-});
-test('deferred creation rechecks author identity, ownership and role permission before sharing',async()=>{
-  for(const invalid of ['gm-author','not-owner','revoked']){
-    const {gm,setRules}=await offline();const doc=await createRecord({name:invalid,section:'characters'},'<p>Private</p>');
-    if(invalid==='gm-author')meta(doc).creatorId=gm.id;
-    if(invalid==='not-owner')meta(doc).creatorId='p';
-    if(invalid==='revoked'){const rules=defaultPolicies();rules.characters={1:3,2:2};setRules(rules);}
-    gm.active=true;game.user=gm;await synchronizeOwnership();assert.equal(doc.ownership.p,undefined);assert.equal(meta(doc).accessMode,'manual');assert.equal(meta(doc).ownershipPending,false);assert.equal(doc.pages[0].text.content,'<p>Private</p>');
-  }
-});
-test('an explicit manual ownership decision is preserved when a pending record is synchronized',async()=>{
-  const {gm}=await offline();const doc=await createRecord({name:'Manual',section:'characters'},'');meta(doc).accessMode='manual';
-  gm.active=true;game.user=gm;await synchronizeOwnership();assert.deepEqual(doc.ownership,{default:0,t:3});
-});
-test('offline creation reports core permission requirements and still rejects non-owner sections',async()=>{
-  await offline();JournalEntry.canUserCreate=()=>false;await assert.rejects(()=>createRecord({name:'Blocked',section:'characters'},''),/Создание журналов/);assert.equal(game.journal.length,0);
-  JournalEntry.canUserCreate=()=>true;await assert.rejects(()=>createRecord({name:'Quest',section:'quests'},''),/Владелец/);assert.equal(game.journal.length,0);
+
+test('explicit page OBSERVER permission still protects secret text from a parent journal owner',async()=>{
+ setup();const doc=await createRecord({name:'Secret page exception',section:'world'},'<section class="secret">GM only</section>');doc.ownership.p=3;doc.pages[0].ownership={default:-1,p:2};await migrateIndependentAccess();assert.equal(doc.pages[0].ownership.p,2);
 });

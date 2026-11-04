@@ -13,10 +13,10 @@ if(fromBootstrap){
   context.game=game;for(const hook of hooks.filter(h=>h.event==='init'))hook.callback();assert.equal(bindings,1);assert.equal(settings,0);
   game.ready=true;for(const hook of hooks.filter(h=>h.event==='ready'))hook.callback();assert.equal(requests,0);assert.equal(timers.length,1);
   timers.shift()();for(let i=0;i<12;i++)await new Promise(setImmediate);
-  assert.equal(requests,1);assert.equal(module.api.loader.state,'ready');assert.equal(settings,2);assert.equal(menus,3);
+  assert.equal(requests,1);assert.equal(module.api.loader.state,'ready');assert.equal(settings,3);assert.equal(menus,3);
 }
-const {resumeCodex,testLoad}=runtime.namespace;resumeCodex();assert.equal(settings,2);assert.equal(menus,3);assert.equal(bindings,fromBootstrap?1:0);assert.equal(module.__codexInitialized,true);assert.equal(module.__codexReady,true);assert.equal(module.api.loader.state,fromBootstrap?'ready':'loading');
-const hookCount=hooks.length;resumeCodex();assert.equal(settings,2);assert.equal(menus,3);assert.equal(hooks.length,hookCount);assert.equal(timers.length,1);
+const {resumeCodex,testLoad}=runtime.namespace;resumeCodex();assert.equal(settings,3);assert.equal(menus,3);assert.equal(bindings,fromBootstrap?1:0);assert.equal(module.__codexInitialized,true);assert.equal(module.__codexReady,true);assert.equal(module.api.loader.state,fromBootstrap?'ready':'loading');
+const hookCount=hooks.length;resumeCodex();assert.equal(settings,3);assert.equal(menus,3);assert.equal(hooks.length,hookCount);assert.equal(timers.length,1);
 const store=testLoad('store.js');assert.equal(store,testLoad('store.js'));
 const doc=await store.createRecord({name:'Bundle record',section:'world'},'<p>Text</p>');assert.equal(store.meta(doc).kind,'record');
 await store.provisionDiaries();assert.equal(store.visibleDiaries().length,2);

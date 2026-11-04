@@ -71,6 +71,17 @@ test('new sources reset framing, unsafe paths never load and broken images show 
 test('portrait opens the original source by click and keyboard, without adding edit controls',async()=>{
   dom();const opened=[],portrait=portraitFrame('worlds/a.webp',{}, {onOpen:path=>opened.push(path)});await portrait.element.emit('click');assert.equal(opened.length,0);await load(portrait.image);await portrait.element.emit('click');await portrait.element.emit('keydown',{key:'Enter'});await portrait.element.emit('keydown',{key:' '});assert.deepEqual(opened,Array(3).fill('worlds/a.webp'));assert.equal(portrait.element.role,'button');
 });
+test('portrait starts eagerly without hiding the image and keeps the same node on frame updates',async()=>{
+  dom();const view=portraitFrame('worlds/a.webp',{}),img=view.image;assert.equal(img.loading,'eager');assert.equal(img.fetchPriority,'high');assert.notEqual(img.style.visibility,'hidden');assert.equal(view.element.dataset.imageState,'loading');
+  view.setSource('worlds/a.webp');view.setFrame({zoom:2,x:0.3,y:0.2});assert.equal(view.image,img);assert.equal(requests,1);await load(img);assert.equal(view.element.dataset.imageState,'ready');assert(!view.element.classes.has('wc-image-loading'));
+  view.setFrame({zoom:0.25});const expected=frameGeometry(1200,600,{zoom:0.25});for(const [key,value] of Object.entries(expected))close(parseFloat(img.style[key]),value);assert.equal(requests,1);
+});
+test('reused portrait gains and loses its open action when an image is added or removed; failed sources can retry',async()=>{
+  dom();const opened=[],view=portraitFrame('',{}, {onOpen:path=>opened.push(path)});assert.equal(view.element.classes.has('wc-image-open'),false);
+  view.setSource('worlds/new.webp');await load(view.image);await view.element.emit('click');assert.deepEqual(opened,['worlds/new.webp']);assert(view.element.classes.has('wc-image-open'));
+  view.setSource('');assert(!view.element.classes.has('wc-image-open'));await view.element.emit('click');assert.equal(opened.length,1);
+  view.setSource('worlds/fail.webp');const failed=view.image;await failed.emit('error');assert.equal(view.element.dataset.imageState,'error');view.setSource('worlds/fail.webp');assert.notEqual(view.image,failed);await load(view.image);assert.equal(view.element.dataset.imageState,'ready');
+});
 test('crop is persisted with the journal and survives subsequent edits while ownership stays unchanged',async()=>{
   setup();const crop={fit:'contain',zoom:1.25,x:0.3,y:0.8},doc=await createRecord({name:'Portrait',section:'world',image:'worlds/a.webp',imageFrame:crop},'<p>Body</p>'),ownership=structuredClone(doc.ownership);
   assert.deepEqual(meta(doc).imageFrame,crop);game.user=game.users.get('t');await saveRecord(doc,{...meta(doc),name:doc.name,imageFrame:{fit:'cover',zoom:2,x:0.8,y:0.2}},'<p>Updated</p>',versionOf(doc));

@@ -1,10 +1,11 @@
 import {ID,defaultPolicies} from "./model.js";
-import {meta,fullGM,activeManager,provisionDiaries,synchronizeOwnership,migrateRecords} from "./store.js";
+import {meta,fullGM,activeManager,provisionDiaries,migrateRecords} from "./store.js";
 import {report} from "./dom.js";
 import {CodexApp} from "./app.js";
 import {CodexSettings,CodexKeybindings} from "./settings.js";
 import {mountCodexLauncher} from "./experience.js";
 import {QuestNotices} from "./notifications.js";
+import {collaborativePolicies,migrateIndependentAccess} from "./independent.js";
 import {handleCreationRequest} from "./creation.js";
 
 let app,toggling=false;
@@ -31,16 +32,17 @@ let syncTimer,syncQueue=Promise.resolve();
 function queueSync(){
   clearTimeout(syncTimer);syncTimer=setTimeout(()=>{
     if(!activeManager())return;
-    syncQueue=syncQueue.then(async()=>{await migrateRecords();await provisionDiaries();await synchronizeOwnership();}).catch(report);
+    syncQueue=syncQueue.then(async()=>{await migrateRecords();await migrateIndependentAccess();await provisionDiaries();}).catch(report);
   },200);
 }
 function initializeCodex(){
   const module=game.modules.get(ID);if(module.__codexInitialized)return;
   game.settings.register(ID,"fontSize",{name:"Размер текста кодекса",hint:"Личная настройка основного текста страниц.",scope:"client",config:true,type:Number,range:{min:12,max:22,step:1},default:14,onChange:value=>app?.applyFont(value)});
-  game.settings.register(ID,"policies",{name:"Права разделов",scope:"world",config:false,type:Object,default:defaultPolicies()});
+  game.settings.register(ID,"policies",{name:"Права разделов",scope:"world",config:false,type:Object,default:collaborativePolicies(defaultPolicies())});
+  game.settings.register(ID,"independentAccessVersion",{scope:"world",config:false,type:Number,default:0});
   game.settings.registerMenu(ID,"open",{name:"Кодекс мира",label:"Открыть кодекс",hint:"Мир, задания, бестиарий и личные дневники.",icon:"fa-solid fa-book-open",type:CodexMenu,restricted:false});
   game.settings.registerMenu(ID,"keybindings",{name:"Клавиша открытия кодекса",label:"Выбрать клавишу",hint:"Личный бинд открытия и закрытия кодекса. По умолчанию J; можно выбрать другую клавишу или сочетание. Сохраните назначение в открывшемся окне управления.",icon:"fa-solid fa-keyboard",type:CodexKeybindings,restricted:false});
-  game.settings.registerMenu(ID,"access",{name:"Владение по умолчанию",label:"Настроить доступ по ролям",hint:"Уровни владения разделами для ролей Foundry VTT.",icon:"fa-solid fa-key",type:CodexSettings,restricted:true});
+  game.settings.registerMenu(ID,"access",{name:"Доступ к новым журналам",label:"Настроить доступ по ролям",hint:"Начальные права журналов мастера; существующее владение не перераспределяется.",icon:"fa-solid fa-key",type:CodexSettings,restricted:true});
   if(!module.__codexBindingRegistered)game.keybindings.register(ID,"open",{name:"Открыть / закрыть кодекс мира",hint:"Выбранное сочетание переключает окно кодекса. По умолчанию J (О в русской раскладке). При вводе текста клавиша не перехватывается.",editable:[{key:"KeyJ"}],onDown:onCodexKey,repeat:false,precedence:CONST.KEYBINDING_PRECEDENCE.PRIORITY,restricted:false});
   module.api=Object.assign(module.api||{},{open:openCodex,toggle:toggleCodex,openRecord:uuid=>openCodex(uuid),version:module.version});
   module.__codexInitialized=true;
@@ -59,7 +61,7 @@ Hooks.on("renderApplicationV2",(directory,html)=>{
   if(directory?.collection===game.journal||directory?.id==="journal"||directory?.tabName==="journal")mountCodexLauncher(html,openCodex);
 });
 Hooks.on("createJournalEntry",doc=>notices.created(doc));
-Hooks.on("createJournalEntry",doc=>{if(meta(doc)?.ownershipPending||meta(doc)?.folderPending)queueSync();});
+
 Hooks.on("updateJournalEntry",doc=>notices.updated(doc));
 Hooks.on("deleteJournalEntry",doc=>notices.deleted(doc));
 Hooks.on("preUpdateJournalEntry",(doc,changes,options)=>{

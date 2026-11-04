@@ -6,7 +6,7 @@ export const readable = doc => Boolean(doc?.testUserPermission(game.user,"OBSERV
 export const editable = doc => Boolean(doc?.testUserPermission(game.user,"OWNER"));
 export const policies = () => normalizePolicies(game.settings.get(ID,"policies"));
 export function canCreateInSection(section,user=game.user){
-  return Object.hasOwn(CATALOGS,section)&&Boolean(fullGM(user)||([1,2].includes(Number(user?.role))&&policies()[section][Number(user.role)]===3));
+  return Object.hasOwn(CATALOGS,section)&&Boolean(fullGM(user)||([1,2].includes(Number(user?.role))&&(policies()[section][Number(user.role)]>=2||managedRecords().some(doc=>meta(doc).section===section&&doc.testUserPermission(user,"OBSERVER")))));
 }
 export const managedRecords = () => game.journal.filter(d=>meta(d)?.kind==="record"&&Object.hasOwn(CATALOGS,meta(d).section));
 export const visibleRecords = () => managedRecords().filter(d=>d.testUserPermission(game.user,"LIMITED")).map(doc=>({doc,meta:meta(doc)})).sort((a,b)=>(a.doc.sort||0)-(b.doc.sort||0)||a.doc.name.localeCompare(b.doc.name,"ru"));
@@ -27,30 +27,19 @@ export async function nativeFolder(section) {
   return folder.id;
 }
 export async function createRecord(input, body) {
-  if(!canCreateInSection(input.section))throw new Error("Для создания журнала нужен уровень «Владелец» в этом разделе.");
-  const directPlayer=!fullGM()&&!game.users.some(u=>u.active&&fullGM(u));
-  if(directPlayer&&!CONFIG.JournalEntry.documentClass.canUserCreate?.(game.user))throw new Error("Мастер не подключён, а для вашей роли в Foundry выключено «Создание журналов». Попросите мастера один раз включить это разрешение.");
-  // With a GM online, creation applies all section grants immediately. Without
-  // one, use the player's native create permission and keep any deferred grants.
-  if(!fullGM()&&!directPlayer){
-    const {requestCreation,waitForCreated}=await import("./creation.js");
-    const result=await requestCreation("record",{name:input.name,section:input.section,folderId:input.folderId||null});
-    const doc=await waitForCreated("JournalEntry",result.id);
-    // Draft text and metadata use the player's ordinary owner-authorized document write.
-    return saveRecord(doc,input,body,versionOf(doc));
-  }
+  if(!canCreateInSection(input.section))throw new Error("Создавать журналы можно в доступном для чтения разделе.");
+  // Journal creation always uses the requesting user's native permission.
+  // Do not infer GM availability from a possibly stale active-user flag.
+  const player=!fullGM();
+  if(player&&!CONFIG.JournalEntry.documentClass.canUserCreate?.(game.user))throw new Error("Для вашей роли Foundry выключено «Создание журналов». Мастер должен один раз открыть мир после обновления или включить это разрешение в настройках прав Foundry.");
   if(input.folderId&&!validFolder(input.folderId,input.section))throw new Error("Папка недоступна в этом разделе.");
   const data=cleanRecord(input),ownership=roleOwnership(policies(),data.section,game.users.contents);
   const destination=validFolder(input.folderId,data.section)||await nativeFolder(data.section);
   const sort=Math.max(0,...managedRecords().filter(d=>meta(d).section===data.section).map(d=>d.sort||0))+100000;
-  const doc=await CONFIG.JournalEntry.documentClass.create({name:input.name.trim(),sort,folder:destination,ownership,pages:[{name:"Текст",type:"text",text:{format:1,content:body}}],flags:{[ID]:{data:{...data,accessMode:"section",rolePolicy:policies()[data.section],managedOwnership:copy(ownership),...(directPlayer?{creatorId:game.user.id,ownershipPending:true,folderPending:!destination}:{})}}}},{wcManaged:true});
-  // Other creation hooks can replace the submitted grants. Verify the actual
-  // document once; an already-correct journal needs no follow-up request.
-  if(fullGM()&&!sameOwnership(doc.ownership,ownership))await doc.update({ownership:ownershipPatch(doc.ownership,ownership)},{wcManaged:true});
-  if(directPlayer){
-    if(sameOwnership(doc.ownership,ownership))await doc.update({[`flags.${ID}.data.ownershipPending`]:false},{wcManaged:true});
-    else ui.notifications.info("Журнал сохранён, вы можете его редактировать. Права остальных участников применятся автоматически при входе мастера.");
-  }
+  const doc=await CONFIG.JournalEntry.documentClass.create({name:input.name.trim(),sort,folder:destination,...(player?{}:{ownership}),pages:[{name:"Текст",type:"text",text:{format:1,content:body}}],flags:{[ID]:{data:{...data,accessMode:player?"manual":"section",...(player?{}:{rolePolicy:policies()[data.section],managedOwnership:copy(ownership)}),creatorId:game.user.id,ownershipPending:false,folderPending:false}}}},{wcManaged:true});
+  // Core gives the creator OWNER. A player never submits protected ownership
+  // fields or queues a follow-up request to a GM.
+  if(!player&&!sameOwnership(doc.ownership,ownership))await doc.update({ownership:ownershipPatch(doc.ownership,ownership)},{wcManaged:true});
   return doc;
 }
 export async function saveRecord(doc,input,body,expectedVersion,pageId) {
@@ -67,7 +56,7 @@ export async function saveRecord(doc,input,body,expectedVersion,pageId) {
       update.ownership=ownershipPatch(doc.ownership,ownership);update[`flags.${ID}.data`].managedOwnership=ownership;update[`flags.${ID}.data`].rolePolicy=policies()[next.section];
     }
   }
-  if(input.folderId!==undefined){const destination=validFolder(input.folderId,next.section);if(input.folderId&&!destination)throw new Error("Папка недоступна в этом разделе.");update.folder=destination||await nativeFolder(next.section);}
+  if(input.folderId!==undefined){const destination=validFolder(input.folderId,next.section);if(input.folderId&&!destination)throw new Error("Папка недоступна в этом разделе.");const folder=destination||await nativeFolder(next.section);if(folder!==folderIdOf(doc))update.folder=folder;}
   // Core embedded-document writes validate the current user's ownership on the server.
   if(page)await doc.updateEmbeddedDocuments("JournalEntryPage",[{_id:page.id,"text.content":body}],{wcManaged:true});
   else await doc.createEmbeddedDocuments("JournalEntryPage",[{name:"Текст",type:"text",text:{format:1,content:body}}],{wcManaged:true});
@@ -78,7 +67,7 @@ export const sectionFolders=section=>game.folders.filter(f=>f.type==="JournalEnt
 export function validFolder(id,section){return id&&game.folders.some(f=>f.id===id&&f.type==="JournalEntry"&&(f.getFlag(ID,"folderSection")===section||f.getFlag(ID,"section")===section))?id:null;}
 export function folderLabel(id){const result=[],seen=new Set();while(id&&!seen.has(id)){seen.add(id);const f=game.folders.get(id);if(!f||f.getFlag(ID,"root")||f.getFlag(ID,"section"))break;result.unshift(f.name);id=folderIdOf(f);}return result.join(" / ");}
 export async function saveFolder(section,name,parentId=null,id=null){
-  if(!canCreateInSection(section)||(id&&!fullGM()))throw new Error("Для создания папки нужен уровень «Владелец» в этом разделе. Существующие папки изменяет мастер.");
+  if(!canCreateInSection(section)||(id&&!fullGM()))throw new Error("Для создания папки нужен доступ к разделу. Существующие папки изменяет мастер.");
   name=String(name).trim().slice(0,80);if(!name||name.includes("/"))throw new Error("Введите название папки без символа /.");
   if(parentId&&!validFolder(parentId,section))throw new Error("Неверная родительская папка.");
   if(!fullGM()&&(!CONFIG.Folder.documentClass.canUserCreate?.(game.user)||!parentId&&!game.folders.some(f=>f.getFlag(ID,"section")===section))){

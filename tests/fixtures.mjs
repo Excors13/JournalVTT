@@ -24,16 +24,17 @@ export class MockDocument {
   async delete(){const collection=this.documentName==="Folder"?game.folders:game.journal;const i=collection.findIndex(d=>d.id===this.id);if(i>=0)collection.splice(i,1);}
 }
 class MockPage extends MockDocument {
-  constructor(data,parent){super({...data,pages:[]});this.parent=parent;this.documentName="JournalEntryPage";this.uuid=parent.uuid+".JournalEntryPage."+this.id;this.type=data.type||"text";}
-  testUserPermission(user,level){return this.parent?this.parent.testUserPermission(user,level):super.testUserPermission(user,level);}
+  constructor(data,parent){super({...data,ownership:data.ownership||{default:-1},pages:[]});this.parent=parent;this.documentName="JournalEntryPage";this.uuid=parent.uuid+".JournalEntryPage."+this.id;this.type=data.type||"text";}
+  testUserPermission(user,level){if(user?.isGM)return true;const grant=Number(this.ownership?.[user?.id]??this.ownership?.default??-1);return grant===-1?this.parent.testUserPermission(user,level):grant>={LIMITED:1,OBSERVER:2,OWNER:3}[level];}
 }
 export function setup(){
   const users=new Collection({id:"gm",role:4,isGM:true,active:true,name:"Master"},{id:"p",role:1,isGM:false,name:"Player"},{id:"t",role:2,isGM:false,name:"Trusted"});
-  let rules=defaultPolicies();
-  globalThis.game={user:users[0],users,journal:new Collection(),folders:new Collection(),settings:{get:()=>structuredClone(rules),set:async(_id,_key,value)=>rules=structuredClone(value)}};
+  let rules=defaultPolicies();const settings=new Map([["core.permissions",{JOURNAL_CREATE:[2,3,4],ACTOR_CREATE:[4]}],[`${ID}.independentAccessVersion`,0]]);
+  globalThis.game={user:users[0],users,journal:new Collection(),folders:new Collection(),settings:{get:(id,key)=>key==="policies"?structuredClone(rules):structuredClone(settings.get(`${id}.${key}`)),set:async(id,key,value)=>key==="policies"?(rules=structuredClone(value)):settings.set(`${id}.${key}`,structuredClone(value))}};
   globalThis.Folder={create:async data=>{const doc=new MockDocument({...data,documentName:"Folder"});game.folders.push(doc);return doc;}};
   Folder.updateDocuments=async changes=>{for(const change of changes)await game.folders.get(change._id).update(change);return changes;};
-  globalThis.JournalEntry={create:async data=>{const doc=new MockDocument(data);game.journal.push(doc);return doc;},updateDocuments:async changes=>{for(const change of changes)await game.journal.get(change._id).update(change);return changes;}};
+  globalThis.JournalEntry={create:async data=>{const doc=new MockDocument({ownership:{default:0,[game.user.id]:3},...data});game.journal.push(doc);return doc;},updateDocuments:async changes=>{for(const change of changes)await game.journal.get(change._id).update(change);return changes;}};
+  JournalEntry.canUserCreate=()=>true;
   JournalEntry.createDocuments=async items=>{const docs=items.map(data=>new MockDocument(data));game.journal.push(...docs);return docs;};
   globalThis.CONFIG={JournalEntry:{documentClass:JournalEntry},Folder:{documentClass:Folder}};
   return {users,setRules:value=>rules=structuredClone(value),ID};

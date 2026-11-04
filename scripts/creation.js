@@ -1,5 +1,5 @@
 import {ID,uid} from "./model.js";
-import {fullGM,activeManager,canCreateInSection,createRecord,saveFolder} from "./store.js";
+import {fullGM,activeManager,canCreateInSection,saveFolder} from "./store.js";
 
 const REQUEST="creationRequest",RESULT="creationResult";
 const handled=new Map();let queue=Promise.resolve();
@@ -14,11 +14,10 @@ export function handleCreationRequest(user,_changes,_options,writerId){
     let result;
     try{
       if(!user.active||!canCreateInSection(request.section,user))throw new Error("Нет права создавать материалы в этом разделе.");
-      const name=String(request.name||"").trim().slice(0,request.action==="folder"?80:140);
+      const name=String(request.name||"").trim().slice(0,80);
       if(!name)throw new Error("Введите название.");
       let doc;
-      if(request.action==="record")doc=await createRecord({name,section:request.section,folderId:typeof request.folderId==="string"?request.folderId:null},"");
-      else if(request.action==="folder")doc=await saveFolder(request.section,name,typeof request.parentId==="string"?request.parentId:null);
+      if(request.action==="folder")doc=await saveFolder(request.section,name,typeof request.parentId==="string"?request.parentId:null);
       else throw new Error("Неизвестное действие создания.");
       result={requestId:request.id,ok:true,id:doc.id};
     }catch(error){result={requestId:request.id,ok:false,error:error.message||"Не удалось создать запись."};}
@@ -30,10 +29,10 @@ export function handleCreationRequest(user,_changes,_options,writerId){
 }
 
 export async function requestCreation(action,input){
+  if(action!=="folder")throw new Error("Журналы создаются напрямую, без запроса мастеру.");
   if(!canCreateInSection(input.section))throw new Error("Нет права создания в этом разделе.");
   if(!game.users.some(u=>u.active&&fullGM(u)))throw new Error("Для создания с правами раздела войдите в мир вместе с мастером.");
-  const user=game.user,request={id:uid(),action,section:input.section,name:action==="record"?"Новый журнал":String(input.name||"").trim().slice(0,80)};
-  if(action==="record")request.folderId=input.folderId||null;else if(action==="folder")request.parentId=input.parentId||null;else throw new Error("Неизвестное действие создания.");
+  const user=game.user,request={id:uid(),action,section:input.section,name:String(input.name||"").trim().slice(0,80),parentId:input.parentId||null};
   let timer,listener;
   const result=new Promise((resolve,reject)=>{
     const finish=(error,value)=>{clearTimeout(timer);Hooks.off("updateUser",listener);error?reject(error):resolve(value);};

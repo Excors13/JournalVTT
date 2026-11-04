@@ -15,19 +15,23 @@ export function panImageFrame(value,geometry,dx,dy,width,height){
 export function portraitFrame(path,value,{alt="",placeholder="image",onStatus=()=>{},onOpen}={}){
   const element=node("div","wc-art");let frame=cleanImageFrame(value),source=null,image=null;
   const draw=()=>{
-    const geometry=frameGeometry(image?.naturalWidth,image?.naturalHeight,frame);if(!geometry)return;
-    Object.assign(image.style,Object.fromEntries(Object.entries(geometry).map(([key,value])=>[key,`${value}%`])));image.style.visibility="visible";
+    if(!image)return;
+    // Show the source immediately; use the saved exact crop once dimensions exist.
+    const geometry=frameGeometry(image.naturalWidth,image.naturalHeight,frame);
+    if(geometry)Object.assign(image.style,{...Object.fromEntries(Object.entries(geometry).map(([key,value])=>[key,`${value}%`])),objectFit:"fill",objectPosition:"50% 50%"});
+    else Object.assign(image.style,{width:`${frame.zoom*100}%`,height:`${frame.zoom*100}%`,left:`${(1-frame.zoom)*frame.x*100}%`,top:`${(1-frame.zoom)*frame.y*100}%`,objectFit:frame.fit,objectPosition:`${frame.x*100}% ${frame.y*100}%`});
   };
   const setSource=path=>{
-    const next=safeImagePath(path);if(next===source)return;source=next;image=null;element.replaceChildren();
-    if(!next){element.append(icon(placeholder),node("span","","Изображение страницы"));onStatus("empty");return;}
-    const img=node("img","wc-framed-image");image=img;img.alt=alt;img.draggable=false;img.decoding="async";img.style.visibility="hidden";
-    img.addEventListener("load",()=>{if(image!==img)return;draw();onStatus("ready");});
-    img.addEventListener("error",()=>{if(image!==img)return;image=null;element.replaceChildren(icon(placeholder));onStatus("error");});
-    element.append(img);onStatus("loading");img.src=next;if(img.complete&&img.naturalWidth){draw();onStatus("ready");}
+    const next=safeImagePath(path);if(next===source&&(image||!next))return;source=next;image=null;element.replaceChildren();element.classList.remove("wc-image-loading");
+    if(onOpen){if(next){element.classList.add("wc-image-open");element.setAttribute("role","button");element.tabIndex=0;element.setAttribute("aria-label","Открыть изображение в Foundry");}else{element.classList.remove("wc-image-open");element.removeAttribute("role");element.removeAttribute("aria-label");element.tabIndex=-1;}}
+    if(!next){element.dataset.imageState="empty";element.append(icon(placeholder),node("span","","Изображение страницы"));onStatus("empty");return;}
+    const img=node("img","wc-framed-image"),status=node("span","wc-image-state","Загрузка изображения…");image=img;img.alt=alt;img.draggable=false;img.decoding="async";img.loading="eager";img.fetchPriority="high";status.setAttribute("role","status");
+    const ready=()=>{if(image!==img)return;draw();status.hidden=true;element.dataset.imageState="ready";element.classList.remove("wc-image-loading");onStatus("ready");};
+    img.addEventListener("load",ready);
+    img.addEventListener("error",()=>{if(image!==img)return;image=null;element.dataset.imageState="error";element.classList.remove("wc-image-loading");element.replaceChildren(icon(placeholder),node("span","wc-image-state","Не удалось загрузить изображение."));onStatus("error");});
+    element.append(img,status);draw();element.dataset.imageState="loading";element.classList.add("wc-image-loading");onStatus("loading");img.src=next;if(img.complete&&img.naturalWidth)ready();
   };
-  if(onOpen&&safeImagePath(path)){
-    element.classList.add("wc-image-open");element.setAttribute("role","button");element.tabIndex=0;element.setAttribute("aria-label","Открыть изображение в Foundry");
+  if(onOpen){
     const open=async()=>{if(source&&image?.naturalWidth)try{await onOpen(source);}catch(error){report(error);}};element.addEventListener("click",open);element.addEventListener("keydown",event=>{if(["Enter"," "].includes(event.key)){event.preventDefault();open();}});
   }
   setSource(path);
