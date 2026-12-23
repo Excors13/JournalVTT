@@ -47,7 +47,7 @@ export async function saveRecord(doc,input,body,expectedVersion,pageId) {
   const page=textPage(doc,pageId);
   if((pageId&&!page)||(page&&!editable(page)))throw new Error("Нет права редактирования этой страницы.");
   if(expectedVersion!==versionOf(doc))throw new Error("Запись изменилась после открытия редактора. Скопируйте свой текст и откройте её заново.");
-  const old=meta(doc),next=cleanRecord({...input,imageFrame:input.imageFrame??old.imageFrame,section:fullGM()?input.section:old.section});
+  const old=meta(doc),next=cleanRecord({...input,image:input.image??old.image,imageMode:input.imageMode??old.imageMode,imageFrame:input.imageFrame??old.imageFrame,section:fullGM()?input.section:old.section});
   const update={name:input.name.trim(),[`flags.${ID}.data`]:{...copy(old),...next}};
   if(fullGM()&&old.section!==next.section){
     update.folder=await nativeFolder(next.section);

@@ -51,6 +51,7 @@ export function cleanRecord(input) {
     folder:String(input.folder||"").trim().slice(0,250),
     subtitle:String(input.subtitle||"").trim().slice(0,2000),
     image:safeImagePath(input.image),
+    imageMode:input.imageMode==="panorama"?"panorama":"portrait",
     imageFrame:cleanImageFrame(input.imageFrame),
     facts:(Array.isArray(input.facts)?input.facts:[]).slice(0,100).map(f=>({label:String(f.label||"").trim().slice(0,150),value:String(f.value||"").trim().slice(0,4000)})).filter(f=>f.label||f.value),
     quest:{status:Object.hasOwn(QUEST_STATES,input.quest?.status)?input.quest.status:"active",objectives:(input.quest?.objectives||[]).map(o=>({id:String(o.id||"").slice(0,80),text:String(o.text||"").trim().slice(0,2000),state:Object.hasOwn(OBJECTIVE_STATES,o.state)?o.state:"todo"})).filter(o=>o.text).slice(0,200)},

@@ -129,7 +129,21 @@ for(const [engine,name] of [[chromium,'Chromium'],[firefox,'Firefox'],[webkit,'W
     await page.getByRole('button',{name:'Редактировать',exact:true}).click();await page.getByRole('button',{name:'Редактировать изображение',exact:true}).click();await page.locator('.wc-crop-source').waitFor({state:'visible'});
     await dialog.getByLabel('Изображение',{exact:true}).fill('/assets/icons/city.svg');await dialog.getByLabel('Изображение',{exact:true}).blur();await page.waitForFunction(()=>{const img=document.querySelector('.wc-crop-source');return img?.getAttribute('src')==='/assets/icons/city.svg'&&img.naturalWidth>0&&!img.hidden;});
     await dialog.getByRole('button',{name:'Применить',exact:true}).click();await dialog.waitFor({state:'detached'});await page.getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('.wc-image-open img').waitFor({state:'visible'});assert.equal(await page.locator('.wc-image-open img').getAttribute('src'),'/assets/icons/city.svg');
-    await page.getByRole('button',{name:'Редактировать',exact:true}).click();await page.getByRole('button',{name:'Редактировать изображение',exact:true}).click();await dialog.getByRole('button',{name:'Убрать изображение',exact:true}).click();await dialog.waitFor({state:'detached'});await page.getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('#world-codex .wc-editor').waitFor({state:'detached'});assert.equal(await page.locator('.wc-image-open').count(),0);assert.equal(await page.evaluate(()=>game.journal.get(fixture.heroId).getFlag('world-codex','data').image),'');
+    const click=label=>page.getByRole('button',{name:label,exact:true}).click();
+    await click('Редактировать');await click('Редактировать изображение');
+    await dialog.locator('.wc-crop-source').waitFor({state:'visible'});
+    await click('Панорама');
+    const wide=await selection.boundingBox();assert(Math.abs(wide.width/wide.height-4)<0.01);
+    await click('Применить');await click('Сохранить');
+    await page.locator('[data-layout="panorama"] .wc-art[data-image-state="ready"]').waitFor();
+    const cover=await page.locator('.wc-cover .wc-art').boundingBox();
+    assert(Math.abs(cover.width/cover.height-4)<0.01);
+    await click('Редактировать');await click('Редактировать изображение');
+    assert.equal(await dialog.getByRole('button',{name:'Панорама'}).getAttribute('aria-pressed'),'true');
+    await click('Убрать изображение');await click('Сохранить');
+    await page.locator('[data-layout="plain"] .wc-facts').waitFor();
+    assert.equal(await page.locator('.wc-art,.wc-aside').count(),0);
+    assert.equal(await page.evaluate(()=>game.journal.get(fixture.heroId).getFlag('world-codex','data').image),'');
    }
    if(role==='gm'){
     await page.evaluate(async()=>{const store=await import('/scripts/store.js');const doc=await store.createRecord({name:'Full map',section:'maps',image:'/assets/demo-map.svg'},'');await game.modules.get('world-codex').api.open(doc.uuid);});

@@ -37,7 +37,7 @@ function queueSync(){
 }
 function initializeCodex(){
   const module=game.modules.get(ID);if(module.__codexInitialized)return;
-  game.settings.register(ID,"fontSize",{name:"Размер текста кодекса",hint:"Личная настройка основного текста страниц.",scope:"client",config:true,type:Number,range:{min:12,max:22,step:1},default:14,onChange:value=>app?.applyFont(value)});
+  game.settings.register(ID,"fontSize",{name:"Размер текста кодекса",hint:"Личная настройка основного текста страниц.",scope:"client",config:true,type:Number,range:{min:12,max:22,step:1},default:17,onChange:value=>app?.applyFont(value)});
   game.settings.register(ID,"policies",{name:"Права разделов",scope:"world",config:false,type:Object,default:collaborativePolicies(defaultPolicies())});
   game.settings.register(ID,"independentAccessVersion",{scope:"world",config:false,type:Number,default:0});
   game.settings.registerMenu(ID,"open",{name:"Кодекс мира",label:"Открыть кодекс",hint:"Мир, задания, бестиарий и личные дневники.",icon:"fa-solid fa-book-open",type:CodexMenu,restricted:false});

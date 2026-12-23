@@ -39,6 +39,42 @@ class Element {
 }
 let requests=0;
 function dom(){requests=0;globalThis.document={createElement:tag=>new Element(tag)};}
+test('switching between panorama and portrait preserves the draft crops and uses one image',async()=>{
+  dom();
+  const editor=imageCropEditor('worlds/view.webp',{zoom:1.75}),nodes=editor.element.all();
+  const choose=mode=>nodes.find(n=>n.dataset.mode===mode&&n['aria-pressed']!==undefined).emit('click',{});
+  const selection=nodes.find(n=>n.className==='wc-crop-selection');
+  await load(nodes.find(n=>n.className==='wc-crop-source'));
+  await choose('panorama');
+  assert.equal(editor.getMode(),'panorama');
+  close(parseFloat(selection.style.width)/parseFloat(selection.style.height),4);
+  const zoom=nodes.find(n=>n.dataset.frameControl==='zoom');zoom.value='2';await zoom.emit('input');
+  await choose('portrait');close(editor.getFrame().zoom,1.75);
+  await choose('panorama');close(editor.getFrame().zoom,2);
+  assert.equal(requests,2);
+});
+test('panorama crop round-trips and does not distort the image',()=>{
+  for(const [w,h] of [[1200,600],[400,1200],[1600,400],[5000,100]])for(const fit of ['cover','contain']){
+    const frame={zoom:1.4,x:0.35,y:0.7,fit},rect=cropRectangle(w,h,frame,'panorama');
+    close(rect.width/rect.height,4);
+    const back=frameFromCrop(w,h,rect,frame,'panorama');
+    const r=cropRectangle(w,h,back,'panorama');
+    for(const key of ['x','y','width','height'])close(r[key],rect[key]);
+    const geometry=frameGeometry(w,h,back,'panorama');
+    close(geometry.width*4/geometry.height,w/h);
+  }
+});
+test('saving text preserves a panorama, explicitly clearing the image still works',async()=>{
+  setup();
+  const doc=await createRecord({name:'Old',section:'world',image:'view.webp'},'');
+  assert.equal(meta(doc).imageMode,'portrait');
+  const draft={name:'Updated',section:'world'};
+  await saveRecord(doc,{...draft,imageMode:'panorama'},'',versionOf(doc));
+  await saveRecord(doc,draft,'<p>Text</p>',versionOf(doc));
+  assert.equal(meta(doc).image,'view.webp');assert.equal(meta(doc).imageMode,'panorama');
+  await saveRecord(doc,{...draft,image:'',imageMode:'invalid'},'',versionOf(doc));
+  assert.equal(meta(doc).image,'');assert.equal(meta(doc).imageMode,'portrait');
+});
 async function load(img,width=1200,height=600){img.naturalWidth=width;img.naturalHeight=height;await img.emit('load');}
 test('crop rectangles round-trip existing cover and contain settings without changing the visible region',()=>{
   for(const [width,height] of [[1200,600],[400,1200],[100,100],[5000,100]])for(const fit of ['cover','contain'])for(const zoom of [0.25,1,4]){
