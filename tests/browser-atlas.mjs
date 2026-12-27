@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 
 export async function checkAtlas(page){
+  // Check repeated searches and permission changes using the same cached page.
+  const access=await page.evaluate(async()=>{
+    const {searchRecords}=await import("/scripts/experience.js");
+    const {MockDocument}=await import("/tests/fixtures.mjs");
+    const doc=new MockDocument({name:"Test",ownership:{p:2},pages:[{name:"Text",text:{
+      content:'<p>публичное</p><section class="secret">тайное</section><section class="secret revealed">раскрыто</section><script>скрипт</script>'
+    }}]});
+    const cache=new WeakMap(),original=game.user;
+    const find=query=>searchRecords([{doc,meta:{section:"quests"}}],query,cache).length;
+    try{
+      const values=[find("тайное"),find("скрипт")];
+      game.user=game.users.get("p");
+      values.push(find("тайное"),find("раскрыто"),find("публичное"));
+      doc.pages[0].ownership.p=0;values.push(find("публичное"));
+      doc.pages[0].ownership.p=2;doc.pages[0].text.content="<p>замена</p>";
+      values.push(find("публичное"),find("замена"));
+      doc.ownership.p=1;values.push(find("замена"));
+      return values;
+    }finally{game.user=original;}
+  });
+  assert.deepEqual(access,[1,0,0,1,1,0,0,1,0]);
   const [uuid,pageUuid]=await page.evaluate(async()=>{
     const store=await import("/scripts/store.js");
     const doc=await store.createRecord({name:"Atlas",section:"maps",image:"/assets/demo-map.svg"},"");
@@ -25,6 +46,44 @@ export async function checkAtlas(page){
   const preview=page.locator(".wc-map-preview"),image=page.locator(".wc-map-image");
   await pin.waitFor();await image.waitFor();
   assert.equal(await label.evaluate(n=>n.tagName),"SPAN");
+  assert.equal(await pin.getAttribute("data-tooltip"),"City");
+  const viewport=page.viewportSize();
+  await page.setViewportSize({width:1920,height:1080});
+  const measure=async()=>{
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    const a=await image.boundingBox(),b=await label.boundingBox();
+    return {image:a.width,width:b.width/a.width,height:b.height/a.height,pin:(await pin.boundingBox()).width};
+  };
+  const small=await measure();
+  await button("Кодекс на весь экран").click();
+  const expanded=await measure();
+  await button("Карта на весь экран").click();
+  await page.waitForFunction(()=>document.fullscreenElement);
+  const full=await measure();
+  assert(small.image<expanded.image&&expanded.image<full.image);
+  for(const sample of [expanded,full]){
+    assert(Math.abs(sample.width-small.width)<.00001,"constant label width relative to image");
+    assert(Math.abs(sample.height-small.height)<.00001,"constant label height relative to image");
+    assert(Math.abs(sample.pin-small.pin)<.1,"constant screen size for pin");
+  }
+  await button("Редактировать карту").click();
+  await pin.click();
+  assert.equal(await journal.count(),0);
+  await pin.dblclick();
+  assert.equal(await page.getByLabel("Название",{exact:true}).inputValue(),"City");
+  await page.getByLabel("Название",{exact:true}).fill("Анбенкост");
+  await button("Сохранить").click();
+  await journal.waitFor({state:"detached"});
+  assert.equal(await pin.getAttribute("data-tooltip"),"Анбенкост");
+  assert(await page.evaluate(()=>Boolean(document.fullscreenElement)));
+  await label.dblclick();
+  assert.equal(await page.getByLabel("Размер, px при 100%").getAttribute("min"),"4");
+  await button("Отмена").click();
+  await button("Готово").click();
+  await page.evaluate(()=>document.exitFullscreen());
+  await button("Вернуть размер окна").click();
+  await page.setViewportSize(viewport);
+  await measure();
   const edit=async()=>{
     await button("Редактировать карту").click();
     await label.click();
@@ -114,6 +173,7 @@ export async function checkAtlas(page){
   const ford=page.locator('.wc-map-pin[aria-label^="Брод"]');
   await ford.waitFor();
   assert.equal(await ford.evaluate(n=>n.tagName),"SPAN");
+  assert.equal(await ford.getAttribute("data-tooltip"),"Брод");
   await ford.click();
   assert.equal(await preview.count(),0);
   await button("Редактировать карту").click();
@@ -153,9 +213,15 @@ export async function checkAtlas(page){
   await label.dblclick();
   assert.equal(await page.getByLabel("Ширина, px при 100%").inputValue(),String(adjusted.width));
   await button("Отмена").click();
-  await button("Готово").click();
+  await gesture("se",.05);
+  assert.equal((await saved()).size,4);
+  await label.dblclick();
+  assert.equal(await page.getByLabel("Размер, px при 100%").inputValue(),"4");
+  await page.getByLabel("Размер, px при 100%").fill("6");
+  await save();
+  assert.equal((await saved()).size,6);
   assert.equal(await frame.count(),0);
-  assert.equal(await label.evaluate(n=>n.style.width),adjusted.width+"px");
+  assert.equal(await label.evaluate(n=>n.style.width),(await saved()).width+"px");
   await page.evaluate(async()=>{
     const doc=game.journal.find(d=>d.name==="Atlas");
     await doc.update({ownership:{p:2}});

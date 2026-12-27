@@ -1,4 +1,4 @@
-import {ID,PIN_GROUPS,PIN_TYPES,clamp,cleanMap,copy,uid} from "./model.js";
+import {ID,LABEL_MIN_SIZE,PIN_GROUPS,PIN_TYPES,clamp,cleanMap,copy,uid} from "./model.js";
 import {meta,readable,editable,saveMap,versionOf,getBody,textPage} from "./store.js";
 import {node,icon,button,field,selectField,enrichedBody,activateLinks,report} from "./dom.js";
 import {CodexForm} from "./form-app.js";
@@ -6,7 +6,7 @@ import {CodexForm} from "./form-app.js";
 export function mapGlyph(type){
   const img=node("img","wc-map-glyph");
   const key=Object.hasOwn(PIN_TYPES,type)?type:"interest";
-  img.src=`modules/${ID}/assets/icons/${key}.svg?v=2.0.4`;
+  img.src=`modules/${ID}/assets/icons/${key}.svg?v=2.0.5`;
   img.alt="";img.draggable=false;img.setAttribute("aria-hidden","true");return img;
 }
 // The static key never reads the journal, so it cannot disclose secret locations.
@@ -48,14 +48,14 @@ export class MapView {
   constructor(app,doc,state){this.app=app;this.doc=doc;this.state=state;this.data=cleanMap(meta(doc).map);this.editing=Boolean(state.editing&&editable(doc));this.placing=null;this.dead=false;this.previews=0;this.previewId=0;this.targets=new Map();this.roots=[];this.build();}
   build(){
     this.root=node("div","wc-map-view");const toolbar=node("div","wc-map-toolbar"),heading=node("h2","",this.doc.name),actions=node("div","wc-actions");toolbar.append(heading,actions);
-    if(editable(this.doc)){this.editButton=button(this.editing?"Готово":"Редактировать карту",()=>{this.editing=!this.editing;this.state.editing=this.editing;this.placing=null;this.closePreview();this.syncEditing();this.drawPins().catch(report);},{icon:"pen"});actions.append(this.editButton);}
+    if(editable(this.doc)){this.editButton=button(this.editing?"Готово":"Редактировать карту",()=>{this.editing=!this.editing;this.state.editing=this.editing;this.placing=null;this.closePreview();this.syncEditing();if(this.editing)this.drawLabels();this.drawPins().catch(report);},{icon:"pen"});actions.append(this.editButton);}
     actions.append(button("",()=>this.fullscreen(),{icon:"expand",title:"Карта на весь экран"}));this.root.append(toolbar);
     this.stage=node("div","wc-map-stage");this.stage.setAttribute("aria-label",`Карта ${this.doc.name}. Масштаб — колесо или кнопки, перемещение — перетаскивание.`);
     this.image=node("img","wc-map-image");this.image.alt=this.doc.name;this.image.draggable=false;
     this.labels=node("div","wc-map-labels");this.pins=node("div","wc-map-pins");
     this.plane=node("div","wc-map-plane");
     this.plane.append(this.image,this.labels,this.pins);this.stage.append(this.plane);this.root.append(this.stage);
-    this.bar=node("div","wc-map-addbar");this.hint=node("span","wc-note","Нажмите на подпись для настройки рамки");
+    this.bar=node("div","wc-map-addbar");this.hint=node("span","wc-note","Двойной щелчок по метке или подписи — свойства");
     this.addPin=button("Добавить метку",()=>this.place("pin"),{icon:"map-pin"});this.addLabel=button("Добавить подпись",()=>this.place("label"),{icon:"font"});this.settings=button("Свойства подписи",()=>this.editLabel(this.selection.item),{icon:"pen",title:"Свойства подписи"});
     this.settings.hidden=true;
     this.bar.append(this.hint,this.settings,this.addPin,this.addLabel);this.stage.append(this.bar);
@@ -101,7 +101,11 @@ export class MapView {
       const {x,y}=this.local(e);
       this.zoom(e.deltaY<0?1.12:1/1.12,x,y);
     },{passive:false});
+    this.root.addEventListener("fullscreenchange",()=>{
+      if(document.fullscreenElement!==this.root)this.releaseEditors();
+    });
     this.root.addEventListener("keydown",e=>{
+      if(e.target.closest(".world-codex-window")?.parentElement===this.root)return;
       if(e.key!=="Escape")return;
       if(this.cancelTransform||(this.selection&&this.legend.hidden)){
         e.stopPropagation();e.preventDefault();
@@ -113,7 +117,7 @@ export class MapView {
       }
       this.placing=null;this.closePreview();this.syncEditing();
     });
-    this.observer=new ResizeObserver(()=>this.position());this.observer.observe(this.stage);this.syncEditing();this.drawPins().catch(report);
+    this.observer=new ResizeObserver(()=>this.position());this.observer.observe(this.stage);this.syncEditing();if(this.editing)this.drawLabels();this.drawPins().catch(report);
   }
   buildLegend(){
     const panel=this.legend=node("section","wc-map-legend");
@@ -143,7 +147,10 @@ export class MapView {
     if(open)this.legendClose.focus({preventScroll:true});
     else if(restoreFocus)this.legendButton.focus({preventScroll:true});
   }
-  destroy(){this.cancelTransform?.();this.dead=true;this.previews++;this.observer?.disconnect();}
+  releaseEditors(){
+    for(const el of this.root.querySelectorAll(":scope > .world-codex-window"))document.body.append(el);
+  }
+  destroy(){this.releaseEditors();this.cancelTransform?.();this.dead=true;this.previews++;this.observer?.disconnect();}
   fit(){this.state.zoom=1;this.state.x=null;this.state.y=null;this.position();}
   local(e){
     const r=this.stage.getBoundingClientRect();
@@ -161,14 +168,24 @@ export class MapView {
     // Lay out at 100%. A single transform keeps glyphs and image pixels registered.
     Object.assign(this.plane.style,{width:`${w}px`,height:`${h}px`,
       transform:`translate(${this.state.x}px,${this.state.y}px) scale(${zoom})`});
-    this.pins.style.setProperty("--wc-pin-scale",String(1/zoom));
+    // Label units refer to the image as fitted into a 1920 × 900 map viewport.
+    // Scale the finished text block so wrapping, strokes and rotation stay in register.
+    const labelFit=fit/Math.max(1920/this.w,900/this.h);
+    if(this.labelFit!==labelFit){
+      this.labelFit=labelFit;
+      this.labels.style.setProperty("--wc-label-fit",String(labelFit));
+    }
+    if(this.drawnZoom!==zoom){
+      this.drawnZoom=zoom;
+      this.pins.style.setProperty("--wc-pin-scale",String(1/zoom));
+      this.zoomText.textContent=`${Math.round(zoom*100)}%`;
+    }
     this.positionFrame();
-    this.zoomText.textContent=`${Math.round(zoom*100)}%`;
   }
   locate(n,p){n.style.left=`${p.x*100}%`;n.style.top=`${p.y*100}%`;}
   point(x,y){const s=this.scale();return {x:Math.max(0,Math.min(1,(x-this.state.x)/(this.w*s))),y:Math.max(0,Math.min(1,(y-this.state.y)/(this.h*s)))};}
   zoom(factor,x=this.stage.clientWidth/2,y=this.stage.clientHeight/2){if(!this.w)return;const old=this.state.zoom||1,next=Math.max(1,Math.min(5,old*factor));this.state.x=x-(x-this.state.x)*next/old;this.state.y=y-(y-this.state.y)*next/old;this.state.zoom=next;this.position();}
-  syncEditing(){if(!this.editing||this.placing)this.selectLabel(null);this.bar.hidden=!this.editing;this.stage.dataset.editing=String(this.editing);this.stage.dataset.placing=String(Boolean(this.placing));if(this.editButton){this.editButton.querySelector("span").textContent=this.editing?"Готово":"Редактировать карту";this.editButton.setAttribute("aria-pressed",String(this.editing));}this.addPin.setAttribute("aria-pressed",String(this.placing==="pin"));this.addLabel.setAttribute("aria-pressed",String(this.placing==="label"));this.hint.textContent=this.placing==="label"?"Укажите точку для подписи":this.placing?"Укажите точку для метки":"Нажмите на подпись для настройки рамки";this.drawLabels();}
+  syncEditing(){if(!this.editing||this.placing)this.selectLabel(null);this.bar.hidden=!this.editing;this.stage.dataset.editing=String(this.editing);this.stage.dataset.placing=String(Boolean(this.placing));if(this.editButton){this.editButton.querySelector("span").textContent=this.editing?"Готово":"Редактировать карту";this.editButton.setAttribute("aria-pressed",String(this.editing));}this.addPin.setAttribute("aria-pressed",String(this.placing==="pin"));this.addLabel.setAttribute("aria-pressed",String(this.placing==="label"));this.hint.textContent=this.placing==="label"?"Укажите точку для подписи":this.placing?"Укажите точку для метки":"Двойной щелчок по метке или подписи — свойства";}
   place(kind){if(!this.editing||!editable(this.doc))return;this.closePreview();this.toggleLegend(false,false);this.placing=this.placing===kind?null:kind;this.syncEditing();}
   drag(n,item,kind){
     let moved=false;
@@ -202,12 +219,21 @@ export class MapView {
       n.addEventListener("pointermove",move);
       for(const name of ["pointerup","pointercancel","lostpointercapture"])n.addEventListener(name,end);
     });
-    n.addEventListener("click",e=>{
-      if(e.detail&&(moved||this.suppressClick===n)){moved=false;this.suppressClick=null;return;}
-      if(!this.editing){if(item.uuid)this.preview(item).catch(report);return;}
+    const edit=()=>{
+      if(!this.editing||this.app.saving||this.dead)return;
       if(kind==="pin")this.editPin(item);
-      else if(e.detail===2||e.detail===0)this.editLabel(item);
-      else this.selectLabel(n,item);
+      else this.editLabel(item);
+    };
+    n.addEventListener("click",e=>{
+      if(e.detail&&(moved||this.suppressClick===n)){this.suppressClick=null;return;}
+      if(!this.editing){if(item.uuid)this.preview(item).catch(report);return;}
+      if(!e.detail)edit(); // Keyboard activation
+      else if(kind==="label")this.selectLabel(n,item);
+    });
+    n.addEventListener("dblclick",e=>{
+      if(!this.editing||moved||e.button!==0)return;
+      e.stopPropagation();
+      edit();
     });
   }
   async drawPins(){
@@ -223,7 +249,7 @@ export class MapView {
       const active=this.editing||Boolean(p.uuid);
       const b=node(active?"button":"span","wc-map-pin");
       if(active)b.type="button";else b.setAttribute("role","img");
-      b.dataset.pin=p.id;if(p.hidden){b.classList.add("wc-map-hidden");}b.setAttribute("aria-label",`${p.name} · ${PIN_TYPES[p.type]}`);b.dataset.tooltip=p.name+" · "+PIN_TYPES[p.type]+(p.hidden?" · Скрыто от игроков":"");b.append(mapGlyph(p.type));this.locate(b,p);if(active)this.drag(b,p,"pin");this.pins.append(b);}this.position();
+      b.dataset.pin=p.id;if(p.hidden){b.classList.add("wc-map-hidden");}b.setAttribute("aria-label",p.name);b.dataset.tooltip=p.name;b.append(mapGlyph(p.type));this.locate(b,p);if(active)this.drag(b,p,"pin");this.pins.append(b);}this.position();
   }
   drawLabels(){
     this.labels.replaceChildren();
@@ -247,7 +273,7 @@ export class MapView {
   styleLabel(n,l){
     this.labelStyle(n,l);
     Object.assign(n.style,{
-      transform:`translate(-50%,-50%) rotate(${l.angle}deg)`,
+      transform:`translate(-50%,-50%) rotate(${l.angle}deg) scale(var(--wc-label-fit,1))`,
       width:l.width?`${l.width}px`:"max-content",
       whiteSpace:l.width?"pre-wrap":"pre",overflowWrap:"anywhere"
     });
@@ -257,7 +283,7 @@ export class MapView {
     this.cancelTransform?.();
     this.frame?.remove();this.frame=null;
     this.selection=null;this.state.selectedLabel=null;this.settings.hidden=true;
-    this.hint.textContent="Нажмите на подпись для настройки рамки";
+    this.hint.textContent="Двойной щелчок по метке или подписи — свойства";
     if(!n||!this.editing)return;
     this.selection={n,item};this.state.selectedLabel=item.id;
     this.settings.hidden=false;
@@ -274,10 +300,11 @@ export class MapView {
     frame.hidden=true;this.stage.append(frame);this.positionFrame();
   }
   // Keep the controls in screen pixels and the actual text in the map plane.
+  labelZoom(){return (this.labelFit||1)*(this.state.zoom||1);}
   positionFrame(){
     if(!this.frame||!this.w||!this.stage.clientWidth)return;
     this.frame.hidden=false;
-    const {n,item}=this.selection,zoom=this.state.zoom||1;
+    const {n,item}=this.selection,zoom=this.labelZoom();
     const x=this.state.x+item.x*this.w*this.scale(),y=this.state.y+item.y*this.h*this.scale();
     Object.assign(this.frame.style,{
       left:x+"px",top:y+"px",width:Math.max(42,n.offsetWidth*zoom+8)+"px",
@@ -292,7 +319,7 @@ export class MapView {
     const {n,item}=this.selection,handle=e.currentTarget,id=e.pointerId;
     const version=versionOf(this.doc),origin=copy(item),start=this.local(e);
     const cx=this.state.x+origin.x*this.w*this.scale(),cy=this.state.y+origin.y*this.h*this.scale();
-    const zoom=this.state.zoom||1,width=n.offsetWidth,rad=origin.angle*Math.PI/180;
+    const zoom=this.labelZoom(),width=n.offsetWidth,rad=origin.angle*Math.PI/180;
     const distance=p=>Math.hypot(p.x-cx,p.y-cy);
     const direction=p=>Math.atan2(p.y-cy,p.x-cx)*180/Math.PI;
     const update=()=>{this.styleLabel(n,item);this.positionFrame();};
@@ -312,7 +339,7 @@ export class MapView {
         const delta=(dx*Math.cos(rad)+dy*Math.sin(rad))/zoom;
         item.width=clamp(Math.round(width+(key==="e"?2:-2)*delta),36,4096);
       }else{
-        item.size=clamp(Math.round(origin.size*distance(p)/Math.max(1,distance(start))),12,64);
+        item.size=clamp(Math.round(origin.size*distance(p)/Math.max(1,distance(start))),LABEL_MIN_SIZE,64);
         if(origin.width)item.width=clamp(Math.round(origin.width*item.size/origin.size),36,4096);
       }
       update();
@@ -340,7 +367,13 @@ export class MapView {
   // Pointer gestures already updated the live elements. Keep the viewport, focus
   // and fullscreen root in place when committing their new geometry.
   async persist(data,version,redraw=true){
-    await this.app.perform(()=>saveMap(this.doc,data,version),{redraw});
+    const inPlace=redraw&&document.fullscreenElement===this.root;
+    await this.app.perform(()=>saveMap(this.doc,data,version),{redraw:redraw&&!inPlace});
+    if(inPlace&&!this.dead){
+      this.data=cleanMap(meta(this.doc).map);
+      if(this.editing)this.drawLabels();
+      await this.drawPins();
+    }
   }
   journalFields(fields,value,name=null){
     const choices={"":"Без привязки"};
@@ -375,19 +408,28 @@ export class MapView {
     fields.append(journal.wrap,uuid.wrap,node("p","wc-note","В поле UUID можно перетащить журнал или текстовую страницу из Foundry."));
     return uuid.input;
   }
+  openEditor(options){
+    const form=new CodexForm(options);
+    form.render({force:true}).then(()=>{
+      // Foundry places windows under body, behind the browser fullscreen layer.
+      const el=form.element;
+      if(document.fullscreenElement!==this.root||!el?.isConnected||this.root.contains(el))return;
+      this.root.append(el);
+    }).catch(report);
+  }
   editPin(pin){if(!editable(this.doc)||(pin.hidden&&!game.user.isGM))return;const data=copy(this.data),version=versionOf(this.doc),draft={id:pin.id||uid(),type:"interest",name:"",uuid:"",...pin};
-    new CodexForm({title:pin.id?"Редактировать метку":"Новая метка",position:{width:540,height:Math.min(740,Math.max(420,(globalThis.innerHeight||780)-40))},build:fields=>{
+    this.openEditor({title:pin.id?"Редактировать метку":"Новая метка",position:{width:540,height:Math.min(740,Math.max(420,(globalThis.innerHeight||780)-40))},build:fields=>{
       this.visibilityField(fields,draft);const name=field("Название",draft.name,{required:true});name.input.maxLength=150;fields.append(name.wrap);
       fields.append(pinCatalogue(draft));
       const uuid=this.journalFields(fields,draft.uuid,name.input);
       return ()=>({...draft,name:name.input.value.trim(),uuid:uuid.value.trim()});
-    },save:async p=>{if(p.uuid&&!await journalTarget(p.uuid))throw new Error("Выберите доступный журнал или текстовую страницу.");if(!p.name)throw new Error("Введите название.");const i=data.pins.findIndex(x=>x.id===p.id);if(i<0)data.pins.push(p);else data.pins[i]=p;await this.persist(data,version);},remove:pin.id?()=>this.persist({...data,pins:data.pins.filter(p=>p.id!==pin.id)},version):undefined}).render({force:true});
+    },save:async p=>{if(p.uuid&&!await journalTarget(p.uuid))throw new Error("Выберите доступный журнал или текстовую страницу.");if(!p.name)throw new Error("Введите название.");const i=data.pins.findIndex(x=>x.id===p.id);if(i<0)data.pins.push(p);else data.pins[i]=p;await this.persist(data,version);},remove:pin.id?()=>this.persist({...data,pins:data.pins.filter(p=>p.id!==pin.id)},version):undefined});
   }
   editLabel(label){if(!editable(this.doc)||(label.hidden&&!game.user.isGM))return;const data=copy(this.data),version=versionOf(this.doc),draft={id:label.id||uid(),text:"",uuid:"",size:22,bold:false,italic:false,align:"center",angle:0,color:"#f0e8d4",outline:true,...label};
-    new CodexForm({title:label.id?"Редактировать подпись":"Новая подпись",position:{width:500,height:Math.min(760,Math.max(420,(globalThis.innerHeight||800)-40))},build:fields=>{
-      this.visibilityField(fields,draft);fields.append(node("p","wc-note","Georgia · единый шрифт карты"));const text=field("Текст подписи",draft.text,{tag:"textarea",rows:2,required:true});text.input.maxLength=500;fields.append(text.wrap);
+    this.openEditor({title:label.id?"Редактировать подпись":"Новая подпись",position:{width:500,height:Math.min(760,Math.max(420,(globalThis.innerHeight||800)-40))},build:fields=>{
+      this.visibilityField(fields,draft);fields.append(node("p","wc-note","Georgia · Размер и ширина указаны для области карты 1920 × 900 при масштабе 100%."));const text=field("Текст подписи",draft.text,{tag:"textarea",rows:2,required:true});text.input.maxLength=500;fields.append(text.wrap);
       const format=node("div","wc-actions wc-label-format");for(const [key,title,glyph] of [["bold","Жирный","bold"],["italic","Курсив","italic"]]){const b=button(title,()=>{draft[key]=!draft[key];b.setAttribute("aria-pressed",String(draft[key]));preview();},{icon:glyph});b.setAttribute("aria-pressed",String(draft[key]));format.append(b);}fields.append(format);
-      const size=field("Размер, px при 100%",draft.size),angle=field("Поворот, °",draft.angle),color=field("Цвет текста",draft.color),align=selectField("Выравнивание",{left:"Слева",center:"По центру",right:"Справа"},draft.align);size.input.type="number";size.input.min=12;size.input.max=64;size.input.step=1;size.input.required=true;angle.input.type="number";angle.input.min=-180;angle.input.max=180;angle.input.required=true;color.input.type="color";
+      const size=field("Размер, px при 100%",draft.size),angle=field("Поворот, °",draft.angle),color=field("Цвет текста",draft.color),align=selectField("Выравнивание",{left:"Слева",center:"По центру",right:"Справа"},draft.align);size.input.type="number";size.input.min=LABEL_MIN_SIZE;size.input.max=64;size.input.step=1;size.input.required=true;angle.input.type="number";angle.input.min=-180;angle.input.max=180;angle.input.required=true;color.input.type="color";
       const grid=node("div","wc-label-grid");grid.append(size.wrap,align.wrap,angle.wrap,color.wrap);
       const width=field("Ширина, px при 100%",draft.width??"");
       Object.assign(width.input,{type:"number",min:"36",max:"4096",placeholder:"Авто"});
@@ -401,7 +443,7 @@ export class MapView {
       const i=data.labels.findIndex(x=>x.id===l.id);if(i<0)data.labels.push(l);else data.labels[i]=l;
       const previous=this.state.selectedLabel;
       this.state.selectedLabel=l.id;
-      try{await this.persist(data,version);}catch(error){this.state.selectedLabel=previous;throw error;}},remove:label.id?()=>this.persist({...data,labels:data.labels.filter(l=>l.id!==label.id)},version):undefined}).render({force:true});
+      try{await this.persist(data,version);}catch(error){this.state.selectedLabel=previous;throw error;}},remove:label.id?()=>this.persist({...data,labels:data.labels.filter(l=>l.id!==label.id)},version):undefined});
   }
   closePreview(){this.previewId++;this.previewRoot?.remove();this.previewRoot=null;}
   async preview(item){

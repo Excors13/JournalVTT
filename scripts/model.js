@@ -70,10 +70,11 @@ export function cleanImageFrame(input={}){
   return {fit:input?.fit==="contain"?"contain":"cover",zoom:clamp(input?.zoom??1,0.25,4,1),x:clamp(input?.x??0.5,0,1,0.5),y:clamp(input?.y??0.5,0,1,0.5)};
 }
 export const uid=()=>globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2)+Date.now().toString(36);
+export const LABEL_MIN_SIZE=4;
 export function cleanMap(input={}){
   const ids=new Set();
   const unique=value=>{const id=String(value||uid()).slice(0,80);if(ids.has(id))return null;ids.add(id);return id;};
-  return {pins:(Array.isArray(input?.pins)?input.pins:[]).slice(0,1000).map(p=>({id:unique(p.id),type:Object.hasOwn(PIN_TYPES,p.type)?p.type:"interest",name:String(p.name||"").trim().slice(0,150),hidden:p.hidden===true,uuid:String(p.uuid||"").trim().slice(0,1000),x:clamp(p.x,0,1,.5),y:clamp(p.y,0,1,.5)})).filter(p=>p.id&&p.name),labels:(Array.isArray(input?.labels)?input.labels:[]).slice(0,500).map(l=>({id:unique(l.id),text:String(l.text||"").trim().slice(0,500),hidden:l.hidden===true,uuid:typeof l.uuid==="string"?l.uuid.trim().slice(0,1000):"",x:clamp(l.x,0,1,.5),y:clamp(l.y,0,1,.5),...(Number.isFinite(l.width)?{width:Math.round(clamp(l.width,36,4096))}:{}),size:Math.round(clamp(l.size,12,64,22)),bold:Boolean(l.bold),italic:Boolean(l.italic),align:["left","center","right"].includes(l.align)?l.align:"center",angle:clamp(l.angle,-180,180,0),color:/^#[0-9a-f]{6}$/i.test(l.color)?l.color:"#40351e",outline:l.outline!==false})).filter(l=>l.id&&l.text)};
+  return {pins:(Array.isArray(input?.pins)?input.pins:[]).slice(0,1000).map(p=>({id:unique(p.id),type:Object.hasOwn(PIN_TYPES,p.type)?p.type:"interest",name:String(p.name||"").trim().slice(0,150),hidden:p.hidden===true,uuid:String(p.uuid||"").trim().slice(0,1000),x:clamp(p.x,0,1,.5),y:clamp(p.y,0,1,.5)})).filter(p=>p.id&&p.name),labels:(Array.isArray(input?.labels)?input.labels:[]).slice(0,500).map(l=>({id:unique(l.id),text:String(l.text||"").trim().slice(0,500),hidden:l.hidden===true,uuid:typeof l.uuid==="string"?l.uuid.trim().slice(0,1000):"",x:clamp(l.x,0,1,.5),y:clamp(l.y,0,1,.5),...(Number.isFinite(l.width)?{width:Math.round(clamp(l.width,36,4096))}:{}),size:Math.round(clamp(l.size,LABEL_MIN_SIZE,64,22)),bold:Boolean(l.bold),italic:Boolean(l.italic),align:["left","center","right"].includes(l.align)?l.align:"center",angle:clamp(l.angle,-180,180,0),color:/^#[0-9a-f]{6}$/i.test(l.color)?l.color:"#40351e",outline:l.outline!==false})).filter(l=>l.id&&l.text)};
 }
 export function safeImagePath(input) {
   const value=String(input||"").trim();

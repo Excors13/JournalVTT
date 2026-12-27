@@ -30,8 +30,19 @@ export async function confirm(content,title="Кодекс мира") {
 }
 const ALLOWED=new Set("P BR STRONG B EM I U S H1 H2 H3 H4 H5 UL OL LI BLOCKQUOTE PRE CODE HR TABLE THEAD TBODY TFOOT TR TD TH IMG A SECTION DIV SPAN FIGURE FIGCAPTION MARK SUB SUP DETAILS SUMMARY".split(" "));
 const DROP=new Set("SCRIPT STYLE IFRAME OBJECT EMBED FORM INPUT BUTTON SELECT TEXTAREA LINK META SVG MATH".split(" "));
-export function sanitizeHTML(value,{secrets=true}={}) {
+const excludedText=[...DROP].join(",").toLowerCase();
+export function sanitizeHTML(value,{secrets=true,textOnly=false}={}) {
   const template=document.createElement("template");template.innerHTML=String(value||"");
+  if(textOnly){
+    // Only read text from an inert template. Never insert this fragment into a document.
+    for(const element of template.content.querySelectorAll(excludedText))element.remove();
+    if(!secrets){
+      for(const element of template.content.querySelectorAll(".secret")){
+        if(!element.classList.contains("revealed")&&element.dataset.revealed!=="true")element.remove();
+      }
+    }
+    return template.content.textContent;
+  }
   const clean=parent=>{
     for(const child of [...parent.children]){
       if(DROP.has(child.tagName)){child.remove();continue;}

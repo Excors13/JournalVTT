@@ -33,19 +33,31 @@ export class CodexApp extends CodexBase {
 
   async openRecord(uuid){const doc=await fromUuid(uuid);const entry=doc?.documentName==="JournalEntryPage"?doc.parent:doc;if(!entry||meta(entry)?.kind!=="record"||!readable(entry))throw new Error("Запись недоступна.");await this.navigate(()=>{this.mode="codex";this.section=meta(entry).section;this.docId=entry.id;this.recordPageId=doc.documentName==="JournalEntryPage"?doc.id:null;this.lastSelection[this.section]=entry.id;this.currentFolder=folderIdOf(entry);});}
   async openFromMap(uuid,id){if(!await this.leaveEditor())return;this.returnMapId=id;await this.openRecord(uuid);}
-  async close(options={}){if(!await this.leaveEditor())return this;this.readerRevision++;this.readerPortrait=null;this.rememberScroll();this.windowMode.detach();this.mapView?.destroy();return super.close(options);}
+  async close(options={}){if(!await this.leaveEditor())return this;this.cancelWorldFrame();this.searchPages=null;this.readerRevision++;this.readerPortrait=null;this.rememberScroll();this.windowMode.detach();this.mapView?.destroy();return super.close(options);}
   openOwnership(doc=this.currentDoc()){
     if(!fullGM()||meta(doc)?.kind!=="record")throw new Error("Настраивать доступ к записи может только мастер.");
     return new foundry.applications.apps.DocumentOwnershipConfig({document:doc}).render({force:true});
   }
   async perform(action,{redraw=true}={}){if(this.saving)throw new Error("Дождитесь сохранения.");this.rememberScroll();this.saving=true;try{const result=await action();if(redraw)await this.render({force:true});return result;}finally{this.saving=false;}}
-  onWorldChange(doc){if(!this.rendered||this.saving)return;if(this.editing){if(this.editing.doc?.id===doc?.id){if(!editable(doc)){this.imageEditor?.close().catch(report);this.imageEditor=null;this.editing=null;this.editorElement=null;this.render({force:true}).catch(report);return;}this.conflict=true;const message=this.element?.querySelector(".wc-conflict");if(message)message.hidden=false;}return;}this.rememberScroll();this.render({force:true}).catch(report);}
+  onWorldChange(doc){if(!this.rendered||this.saving)return;if(this.editing){if(this.editing.doc?.id===doc?.id){if(!editable(doc)){this.imageEditor?.close().catch(report);this.imageEditor=null;this.editing=null;this.editorElement=null;this.render({force:true}).catch(report);return;}this.conflict=true;const message=this.element?.querySelector(".wc-conflict");if(message)message.hidden=false;}return;}
+    // Group updates to a journal and its pages in the same frame.
+    if(this.worldFrame!=null)return;
+    this.worldFrame=requestAnimationFrame(()=>{
+      this.worldFrame=null;
+      if(!this.rendered||this.editing||this.saving)return;
+      this.rememberScroll();this.render({force:true}).catch(report);
+    });
+  }
+  cancelWorldFrame(){
+    if(this.worldFrame!=null)cancelAnimationFrame(this.worldFrame);
+    this.worldFrame=null;
+  }
   async _onRender(context,options){await super._onRender(context,options);if(!this.element)return;const article=this.element.querySelector(".wc-copy");if(article)article.scrollTop=this.scrolls.get(this.currentDoc()?.id)||0;this.applyFont();this.windowMode.sync();if(this.historyTravel)this.history.items[this.history.index]=this.viewState();else this.history.push(this.viewState());this.updateHistoryButtons();this.mapView?.position();this.registerContextMenus();}
   toggleSidebar(){this.collapsed=!this.collapsed;this.element?.querySelector(".wc-app")?.classList.toggle("wc-collapsed",this.collapsed);const b=this.element?.querySelector(".wc-toggle-sidebar");b?.setAttribute("aria-expanded",String(!this.collapsed));b?.setAttribute("aria-label",this.collapsed?"Показать меню":"Скрыть меню");if(b){b.dataset.tooltip=this.collapsed?"Показать меню":"Скрыть меню";b.replaceChildren(icon(this.collapsed?"chevron-right":"chevron-left"));}this.mapView?.position();}
   async _renderHTML(){
-    this.readerRevision++;
+    this.cancelWorldFrame();this.readerRevision++;
     this.mapView?.destroy();this.mapView=null;
-    const records=visibleRecords(),diaries=visibleDiaries();if(this.mode==="codex"){const available=records.filter(r=>r.meta.section===this.section);if(!available.some(r=>r.doc.id===this.docId))this.docId=available[0]?.doc.id||null;}else{if(!diaries.some(d=>d.id===this.diaryId)){this.diaryId=diaries[0]?.id||null;this.diaryPageId=null;}const doc=this.currentDoc();if(!doc?.pages.get(this.diaryPageId))this.diaryPageId=doc?.pages.find(p=>p.type==="text")?.id||null;}
+    const records=this.mode==="codex"?visibleRecords():[],diaries=this.mode==="diary"?visibleDiaries():[];if(this.mode==="codex"){const available=records.filter(r=>r.meta.section===this.section);if(!available.some(r=>r.doc.id===this.docId))this.docId=available[0]?.doc.id||null;}else{if(!diaries.some(d=>d.id===this.diaryId)){this.diaryId=diaries[0]?.id||null;this.diaryPageId=null;}const doc=this.currentDoc();if(!doc?.pages.get(this.diaryPageId))this.diaryPageId=doc?.pages.find(p=>p.type==="text")?.id||null;}
     const root=node("div",`wc-app wc-journal ${this.collapsed?"wc-collapsed":""}`);
     const top=node("header","wc-top"),brand=node("div","wc-brand");
     brand.append(icon("book-open"),node("span","","Кодекс мира"));
@@ -61,7 +73,7 @@ export class CodexApp extends CodexBase {
       const label=action.textContent;
       action.setAttribute("aria-label",label);action.dataset.tooltip=label;
     }
-    if(this.mode==="codex"){const search=field("Поиск по кодексу",this.query);search.wrap.classList.add("wc-search");search.input.type="search";search.input.placeholder="Поиск по кодексу";search.input.addEventListener("input",()=>{this.query=search.input.value;const tree=sidebar.querySelector(".wc-tree");tree.replaceChildren();this.drawNavigation(tree,visibleRecords(),visibleDiaries());});sidebar.prepend(search.wrap);}
+    if(this.mode==="codex"){const search=field("Поиск по кодексу",this.query);search.wrap.classList.add("wc-search");search.input.type="search";search.input.placeholder="Поиск по кодексу";search.input.addEventListener("input",()=>{this.query=search.input.value;const tree=sidebar.querySelector(".wc-tree");tree.replaceChildren();this.drawNavigation(tree,visibleRecords(),[]);});sidebar.prepend(search.wrap);}
     const tree=node("nav","wc-tree");tree.setAttribute("aria-label","Папки и страницы");this.drawNavigation(tree,records,diaries);sidebar.append(tree);if(this.mode==="diary")sidebar.append(node("p","wc-side-note",game.user.isGM?"Дневники доступны для чтения.":"Ваш дневник виден вам и мастеру."));sidebar.append(account);this.importDropTarget(sidebar);shell.append(sidebar);const divider=button("",()=>this.toggleSidebar(),{icon:this.collapsed?"chevron-right":"chevron-left",title:this.collapsed?"Показать меню":"Скрыть меню",cls:"wc-toggle-sidebar wc-divider"});divider.setAttribute("aria-expanded",String(!this.collapsed));shell.append(divider);
     const reader=node("section","wc-reader");reader.setAttribute("aria-label","Содержимое страницы");if(this.editing)await this.buildEditor(reader);else await this.buildReader(reader);const history=node("div","wc-history");
     history.append(button("",()=>this.historyStep(-1),{icon:"arrow-left",title:"Назад",cls:"wc-back"}),button("",()=>this.historyStep(1),{icon:"arrow-right",title:"Вперёд",cls:"wc-forward"}));
@@ -86,7 +98,7 @@ export class CodexApp extends CodexBase {
   }
   drawNavigation(tree,records,diaries){
     if(this.mode==="diary")this.diaryTree(tree,diaries);
-    else if(this.query.trim()){const scope=records.filter(r=>this.section==="heroes"?r.meta.section==="heroes":r.meta.section!=="heroes"),results=searchRecords(scope,this.query);tree.append(node("p","wc-note",`Найдено: ${results.length}`));for(const {doc,meta:m} of results){const b=this.pageButton(doc);b.append(node("small","wc-search-section",CATALOGS[m.section]));tree.append(b);}}
+    else if(this.query.trim()){const scope=records.filter(r=>this.section==="heroes"?r.meta.section==="heroes":r.meta.section!=="heroes"),results=searchRecords(scope,this.query,this.searchPages??=new WeakMap());tree.append(node("p","wc-note",`Найдено: ${results.length}`));for(const {doc,meta:m} of results){const b=this.pageButton(doc);b.append(node("small","wc-search-section",CATALOGS[m.section]));tree.append(b);}}
     else this.recordTree(tree,records.filter(r=>r.meta.section===this.section));
     if(!tree.children.length)tree.append(node("p","wc-note",this.mode==="diary"?"Дневник появится после входа мастера.":"Пока нет доступных записей."));
   }
@@ -112,8 +124,23 @@ export class CodexApp extends CodexBase {
   }
   recordTree(container,records){
     const folders=sectionFolders(this.section),ids=new Set(folders.map(f=>f.id)),sectionRoot=game.folders.find(f=>f.getFlag(ID,"section")===this.section)?.id;const seen=new Set();
-    const contains=fid=>records.some(r=>{let id=folderIdOf(r.doc);const visited=new Set();while(id&&!visited.has(id)){if(id===fid)return true;visited.add(id);id=folderIdOf(game.folders.get(id));}return false;});
-    const walk=(parent,target)=>{for(const f of folders.filter(f=>folderIdOf(f)===parent)){if(seen.has(f.id)||(!canCreateInSection(this.section)&&!contains(f.id)))continue;seen.add(f.id);const d=node("details","wc-folder");d.dataset.codexFolder=f.id;d.open=this.folders.get(f.id)??true;d.addEventListener("toggle",()=>this.folders.set(f.id,d.open));const summary=node("summary"),name=node("span","wc-folder-name",f.name);summary.dataset.codexFolder=f.id;summary.append(name);summary.addEventListener("click",()=>this.currentFolder=f.id);if(fullGM())summary.append(button("",e=>{e.stopPropagation();return this.folderEditor(f);},{icon:"pen",title:`Редактировать папку ${f.name}`,cls:"wc-folder-edit"}));this.dropTarget(summary,f.id);this.folderDragSource(summary,f);this.folderDropTarget(summary,f);d.append(summary);walk(f.id,d);records.filter(r=>folderIdOf(r.doc)===f.id).forEach(r=>d.append(this.pageButton(r.doc)));target.append(d);}};
+    const children=new Map(),pages=new Map(),occupied=new Set(),showEmpty=canCreateInSection(this.section);
+    const add=(groups,id,item)=>{
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id).push(item);
+    };
+    for(const f of folders)add(children,folderIdOf(f),f);
+    for(const {doc} of records){
+      let id=folderIdOf(doc);
+      add(pages,id,doc);
+      while(!showEmpty&&id&&!occupied.has(id)){
+        occupied.add(id);
+        id=folderIdOf(game.folders.get(id));
+      }
+    }
+    const walk=(parent,target)=>{for(const f of children.get(parent)||[]){
+      if(seen.has(f.id)||(!showEmpty&&!occupied.has(f.id)))continue;
+      seen.add(f.id);const d=node("details","wc-folder");d.dataset.codexFolder=f.id;d.open=this.folders.get(f.id)??true;d.addEventListener("toggle",()=>this.folders.set(f.id,d.open));const summary=node("summary"),name=node("span","wc-folder-name",f.name);summary.dataset.codexFolder=f.id;summary.append(name);summary.addEventListener("click",()=>this.currentFolder=f.id);if(fullGM())summary.append(button("",e=>{e.stopPropagation();return this.folderEditor(f);},{icon:"pen",title:`Редактировать папку ${f.name}`,cls:"wc-folder-edit"}));this.dropTarget(summary,f.id);this.folderDragSource(summary,f);this.folderDropTarget(summary,f);d.append(summary);walk(f.id,d);pages.get(f.id)?.forEach(doc=>d.append(this.pageButton(doc)));target.append(d);}};
     walk(sectionRoot,container);for(const f of folders.filter(f=>!seen.has(f.id)&&!ids.has(folderIdOf(f)))){if(folderIdOf(f)!==sectionRoot)walk(folderIdOf(f),container);}
     records.filter(r=>!ids.has(folderIdOf(r.doc))).forEach(r=>container.append(this.pageButton(r.doc)));
     if(fullGM()||records.some(r=>editable(r.doc))){const drop=node("div","wc-root-drop","Перетащить в корень раздела");this.dropTarget(drop,sectionRoot||null);this.folderDropTarget(drop);container.append(drop);}

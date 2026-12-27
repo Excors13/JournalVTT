@@ -43,3 +43,9 @@ test("optional atlas label links survive map edits and accept legacy plain text"
   assert.equal(updated.labels[1].angle,27);
   assert.equal(cleanMap({labels:[{...labels[1],uuid:""}]}).labels[0].text,text);
 });
+
+test("small sizes persist without changing old labels or the default",()=>{
+  const map=cleanMap({labels:[1,4,7,12,undefined,90].map((size,i)=>({id:String(i),text:"Озеро",size}))});
+  assert.deepEqual(map.labels.map(l=>l.size),[4,4,7,12,22,64]);
+  assert.deepEqual(cleanMap(map),map);
+});

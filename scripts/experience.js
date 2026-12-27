@@ -32,14 +32,22 @@ export function accessSummary(doc){
   return {label:`Читают ${groups.write.length+groups.read.length}/${players.length} · ${mode}`,title};
 }
 
-export function searchRecords(records,query){
+// Retain no document references. Recheck page rights on every search, even on a hit.
+function pageSearchText(page,secrets,searchPages){
+  const html=page.text?.content||"";
+  const previous=searchPages.get(page);
+  if(previous&&previous.html===html&&previous.secrets===secrets)return previous.text;
+  const text=sanitizeHTML(html,{secrets,textOnly:true});
+  searchPages.set(page,{html,secrets,text});
+  return text;
+}
+export function searchRecords(records,query,searchPages=new WeakMap()){
   const words=String(query).toLocaleLowerCase("ru").trim().split(/\s+/).filter(Boolean);
   return records.filter(({doc,meta:m})=>{
     let text=`${doc.name} ${CATALOGS[m.section]}`;
     if(readable(doc)){
-      const template=document.createElement("template");
-      template.innerHTML=sanitizeHTML(doc.pages.filter(p=>p.type==="text"&&p.testUserPermission(game.user,"OBSERVER")).map(p=>p.text?.content||"").join(" "),{secrets:doc.isOwner});
-      text+=` ${m.subtitle||""} ${template.content.textContent} ${(m.facts||[]).map(f=>`${f.label} ${f.value}`).join(" ")} ${(m.quest?.objectives||[]).map(o=>o.text).join(" ")}`;
+      const body=doc.pages.filter(p=>p.type==="text"&&readable(p)).map(p=>pageSearchText(p,doc.isOwner,searchPages)).join(" ");
+      text+=` ${m.subtitle||""} ${body} ${(m.facts||[]).map(f=>`${f.label} ${f.value}`).join(" ")} ${(m.quest?.objectives||[]).map(o=>o.text).join(" ")}`;
     }
     text=text.toLocaleLowerCase("ru");return words.every(word=>text.includes(word));
   });

@@ -33,6 +33,17 @@ if(earlyScenarios.includes(scenario)){
 }
 if(scenario==='existing-binding'){
   callHook('init');assert.equal(registered,0);ready();importResult=success;await tick();assert.equal(resumed,1);assert.equal(module.api.loader.state,'ready');assert.equal(timers.length,0);
+}else if(scenario==='foreground'||scenario==='foreground-retry'){
+  callHook('init');ready();
+  if(scenario==='foreground')importResult=success;
+  key.onDown({});await flush();
+  assert.equal(requests.length,1);
+  if(scenario==='foreground-retry'){
+    key.onDown({});await tick();assert.equal(requests.length,1);
+    importResult=success;assert.equal(await tick(),3000);
+  }else await tick();
+  assert.equal(resumed,1);assert.equal(opened,1);
+  assert.equal(module.api.loader.state,'ready');
 }else if(scenario==='deferred'){
   assert.equal(requests.length,0);assert.equal(timers.length,0);callHook('init');assert.equal(registered,1);assert.equal(key.restricted,false);ready();assert.equal(requests.length,0);assert.equal(timers[0].delay,2000);
   importResult=success;await tick();assert.equal(requests.length,1);assert.equal(module.api.loader.state,'ready');assert.equal(resumed,1);assert.equal(timers.length,0);

@@ -14,7 +14,11 @@ function startCodexLoader(fromInit=false){
     if([document.activeElement,...(context.event?.composedPath?.()||[])].some(target=>target?.closest?.(typing)))return false;
     if(!context.repeat){
       if(typeof module.api.toggle==="function")Promise.resolve(module.api.toggle()).catch(error=>ui.notifications.error(error.message));
-      else pendingOpen=true;
+      else{
+        pendingOpen=true;
+        // A foreground request may skip the initial stagger, never a retry delay.
+        if(game.ready&&status.state==="waiting")void load();
+      }
     }
     return true;
   }
@@ -33,7 +37,7 @@ function startCodexLoader(fromInit=false){
   }
   async function load(){
     if(status.state==="loading"||status.state==="ready"||status.state==="error")return;
-    status.state="loading";status.attempt++;
+    status.state="loading";status.nextRetryAt=null;status.attempt++;
     let runtime;
     try{
       // The runtime has no external imports. A fresh URL retries only this one file.
@@ -55,7 +59,13 @@ function startCodexLoader(fromInit=false){
       if(pendingOpen){pendingOpen=false;await module.api.open();}
     }catch(error){fatal(error);}
   }
-  function afterWorldReady(){schedule(2000+Math.floor(Math.random()*1000));}
+  function afterWorldReady(){
+    if(pendingOpen){void load();return;}
+    // This timer may still fire after a manual start. Do not disturb backoff.
+    const delay=2000+Math.floor(Math.random()*1000);
+    status.nextRetryAt=Date.now()+delay;
+    setTimeout(()=>{if(status.state==="waiting")void load();},delay);
+  }
   if(game.ready)afterWorldReady();else Hooks.once("ready",afterWorldReady);
 }
 Hooks.once("init",()=>startCodexLoader(true));

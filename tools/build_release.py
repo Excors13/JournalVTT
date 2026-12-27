@@ -26,7 +26,9 @@ def build(repo=None, version=None, out=None):
     content=json.dumps(manifest,ensure_ascii=False,indent=2)+"\n"
     (destination/"module.json").write_text(content,encoding="utf-8")
     files=[ROOT/"LICENSE",ROOT/"README.md",ROOT/"CHANGELOG.md"]
-    files += sorted((ROOT/"scripts").rglob("*.js")) + sorted((ROOT/"styles").rglob("*.css"))
+    # All static and dynamic JS dependencies are bundled by build_runtime.
+    files += [ROOT/entry for entry in manifest["esmodules"]+manifest["styles"]]
+    files.append(ROOT/"scripts/runtime.js")
     files += sorted(p for p in (ROOT/"assets").rglob("*") if p.is_file())
     for rel in manifest["esmodules"]+manifest["styles"]:
         if not (ROOT/rel).is_file():raise FileNotFoundError(rel)
