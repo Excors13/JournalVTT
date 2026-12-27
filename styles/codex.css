@@ -293,3 +293,70 @@
 .wc-app .wc-sidebar>.wc-search{margin:0 0 18px;}
 .wc-app .wc-sidebar.wc-import-over{outline:1px dashed var(--wc-gold);outline-offset:-5px;}
 
+/* Atlas symbols. The ink and the light rim belong to the SVG itself. */
+.wc-app .wc-map-glyph {
+  width:25px;height:25px;max-width:none;flex:none;filter:none;
+  object-fit:contain;pointer-events:none;user-select:none;
+}
+.wc-app .wc-map-pin:focus-visible {outline:1px solid #ffe2a1;outline-offset:-4px;border-radius:50%;}
+.wc-app .wc-map-stage {container:wc-stage / inline-size;}
+.wc-app .wc-legend-toggle {
+  position:absolute;z-index:4;right:16px;bottom:16px;
+  min-height:36px;padding:7px 13px;gap:8px;
+  background:rgb(29 24 20 / 72%);color:#fff0d1;border:1px solid #dcb67799;
+  font:14px/1.3 Georgia,serif;box-shadow:0 2px 6px #0004;backdrop-filter:blur(4px);
+}
+.wc-app .wc-legend-toggle i {color:#ebc888;}
+.wc-app .wc-legend-toggle:is(:hover,:focus-visible,[aria-expanded=true]) {
+  background:#281e18f5;border-color:#edc985;color:#fff4d8;
+}
+.wc-app .wc-map-legend {
+  position:absolute;right:16px;bottom:60px;width:min(380px,calc(100% - 32px));
+  max-height:calc(100% - 74px);z-index:5;display:flex;flex-direction:column;
+  border:1px solid #a68a58;border-radius:4px;background:linear-gradient(130deg,#30261ff7,#191715fa);
+  box-shadow:0 6px 24px #0008;color:#f2dfbf;overflow:hidden;cursor:default;
+}
+.wc-app .wc-legend-header {
+  display:flex;align-items:center;justify-content:space-between;padding:8px 11px 8px 17px;
+  flex:none;border-bottom:1px solid #dcb67744;
+}
+.wc-app .wc-legend-header h2 {margin:0;color:#fae3ba;font:21px/1.35 "Palatino Linotype",Georgia,serif;}
+.wc-app .wc-legend-header h2:before {content:"✧";margin-right:9px;color:#dcad6d;}
+.wc-app .wc-legend-header .wc-button {background:transparent;color:#e5c9a0;border:0;width:30px;padding:3px;}
+.wc-app .wc-legend-header .wc-button:hover {background:#77372d88;}
+.wc-app .wc-legend-list {
+  min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;
+  padding:0 15px 11px;scrollbar-color:#846848 transparent;scrollbar-width:thin;
+}
+.wc-app .wc-legend-list:focus-visible {outline:1px solid #b39765;outline-offset:-2px;}
+.wc-app .wc-symbol-group h3 {
+  color:#e0bb7e;margin:0 0 5px;padding:11px 0 5px;border-bottom:1px solid #dcb67733;
+  font:600 11px/1.4 "Segoe UI",system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;
+}
+.wc-app .wc-legend-items {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));column-gap:9px;
+}
+.wc-app .wc-legend-item {display:flex;align-items:center;gap:7px;min-height:30px;font:14px/1.35 Georgia,serif;overflow-wrap:anywhere;}
+.wc-app .wc-pin-picker {margin-bottom:17px;}
+.wc-app .wc-pin-picker .wc-pin-types {grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:0;}
+.wc-app .wc-pin-picker .wc-pin-types:has(> :nth-child(6)) {grid-template-columns:repeat(6,minmax(0,1fr));}
+.wc-app .wc-pin-picker .wc-pin-type {
+  background:#211c18;border:1px solid #d3a76840;color:#ecddc4;
+  padding:5px 2px;gap:3px;font:12px/1.25 "Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere;
+}
+.wc-app .wc-pin-picker .wc-pin-type:is(:hover,:focus-visible) {background:#372921;border-color:#c09362;}
+.wc-app .wc-pin-picker .wc-pin-type[aria-pressed=true] {
+  background:linear-gradient(115deg,#622a20,#35221b);border-color:#e4b979;color:#fff0c8;
+}
+@container(max-width:500px){
+  .wc-app .wc-pin-picker .wc-pin-types,.wc-app .wc-pin-picker .wc-pin-types:has(> :nth-child(6)) {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+}
+@container wc-stage (max-width:340px){
+  .wc-app .wc-map-zoom {left:6px;bottom:8px;gap:0;}
+  .wc-app .wc-map-zoom .wc-button {padding-inline:6px;}
+  .wc-app .wc-legend-toggle {right:7px;bottom:8px;padding:6px 9px;}
+  .wc-app .wc-legend-toggle i {display:none;}
+  .wc-app .wc-map-legend {right:7px;width:calc(100% - 14px);bottom:51px;max-height:calc(100% - 59px);}
+}

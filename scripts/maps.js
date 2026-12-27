@@ -1,9 +1,40 @@
-import {ID,PIN_TYPES,cleanMap,copy,uid} from "./model.js";
+import {ID,PIN_GROUPS,PIN_TYPES,cleanMap,copy,uid} from "./model.js";
 import {meta,readable,editable,saveMap,versionOf,getBody,textPage} from "./store.js";
 import {node,icon,button,field,selectField,enrichedBody,activateLinks,report} from "./dom.js";
 import {CodexForm} from "./form-app.js";
 
-export const mapGlyph=type=>{const img=node("img","wc-map-glyph");img.src=`modules/${ID}/assets/icons/${type}.svg`;img.alt="";img.setAttribute("aria-hidden","true");return img;};
+export function mapGlyph(type){
+  const img=node("img","wc-map-glyph");
+  const key=Object.hasOwn(PIN_TYPES,type)?type:"interest";
+  img.src=`modules/${ID}/assets/icons/${key}.svg?v=1.3.1`;
+  img.alt="";img.draggable=false;img.setAttribute("aria-hidden","true");return img;
+}
+// The static key never reads the journal, so it cannot disclose secret locations.
+export function pinCatalogue(draft=null){
+  const root=node("div",draft?"wc-pin-picker":"wc-legend-list"),choices=[];
+  for(const [heading,types] of PIN_GROUPS){
+    const group=node("section","wc-symbol-group");
+    const list=node("div",draft?"wc-pin-types":"wc-legend-items");
+    group.append(node("h3","",heading),list);
+    for(const [key,title] of Object.entries(types)){
+      if(!draft){
+        const row=node("div","wc-legend-item");
+        row.append(mapGlyph(key),node("span","",title));list.append(row);
+        continue;
+      }
+      const option=button(title,()=>{
+        draft.type=key;
+        for(const other of choices)other.setAttribute("aria-pressed",String(other===option));
+      },{cls:"wc-pin-type"});
+      option.dataset.type=key;
+      option.setAttribute("aria-pressed",String(draft.type===key));
+      option.prepend(mapGlyph(key));choices.push(option);list.append(option);
+    }
+    root.append(group);
+  }
+  return root;
+}
+
 export async function journalTarget(uuid){
   if(typeof uuid!=="string"||!uuid||uuid.length>1000)return null;
   try{const doc=await fromUuid(uuid);if(!doc||!["JournalEntry","JournalEntryPage"].includes(doc.documentName)||!readable(doc))return null;return doc;}catch{return null;}
@@ -24,16 +55,51 @@ export class MapView {
     this.bar=node("div","wc-map-addbar");this.hint=node("span","wc-note","Метки и подписи можно перетаскивать");
     this.addPin=button("Добавить метку",()=>this.place("pin"),{icon:"map-pin"});this.addLabel=button("Добавить подпись",()=>this.place("label"),{icon:"font"});this.bar.append(this.hint,this.addPin,this.addLabel);this.stage.append(this.bar);
     const zoom=node("div","wc-map-zoom");this.zoomText=node("span","","100%");zoom.append(button("",()=>this.zoom(1/1.25),{icon:"minus",title:"Уменьшить масштаб"}),this.zoomText,button("",()=>this.zoom(1.25),{icon:"plus",title:"Увеличить масштаб"}),button("",()=>this.fit(),{icon:"compress",title:"Вписать карту"}));this.stage.append(zoom);
+    this.buildLegend();
     this.empty=node("div","wc-map-empty","Выберите изображение карты в свойствах страницы.");this.stage.append(this.empty);
     this.image.addEventListener("load",()=>{if(this.dead)return;this.w=this.image.naturalWidth;this.h=this.image.naturalHeight;this.empty.hidden=true;if(this.state.image!==meta(this.doc).image){this.state.image=meta(this.doc).image;this.state.zoom=1;this.state.x=null;this.state.y=null;}this.position();});
     this.image.addEventListener("error",()=>{this.empty.hidden=false;this.empty.textContent="Не удалось загрузить изображение. Проверьте путь и доступ к файлу.";});
     const path=meta(this.doc).image;if(path){this.image.src=path;this.empty.hidden=true;}else this.image.hidden=true;
-    this.stage.addEventListener("pointerdown",e=>{if(e.button!==0||e.target.closest("button,.wc-map-preview"))return;if(!this.w)return;const box=this.stage.getBoundingClientRect();if(this.placing){const point=this.point(e.clientX-box.left,e.clientY-box.top);const kind=this.placing;this.placing=null;this.syncEditing();kind==="pin"?this.editPin({...point}):this.editLabel({...point});return;}this.pan={x:e.clientX,y:e.clientY,px:this.state.x,py:this.state.y};this.stage.setPointerCapture(e.pointerId);});
+    this.stage.addEventListener("pointerdown",e=>{if(e.button!==0||e.target.closest("button,.wc-map-preview,.wc-map-legend,.wc-map-zoom,.wc-map-addbar"))return;if(!this.w)return;const box=this.stage.getBoundingClientRect();if(this.placing){const point=this.point(e.clientX-box.left,e.clientY-box.top);const kind=this.placing;this.placing=null;this.syncEditing();kind==="pin"?this.editPin({...point}):this.editLabel({...point});return;}this.pan={x:e.clientX,y:e.clientY,px:this.state.x,py:this.state.y};this.stage.setPointerCapture(e.pointerId);});
     this.stage.addEventListener("pointermove",e=>{if(!this.pan)return;this.state.x=this.pan.px+e.clientX-this.pan.x;this.state.y=this.pan.py+e.clientY-this.pan.y;this.position();});
     for(const name of ["pointerup","pointercancel"])this.stage.addEventListener(name,()=>this.pan=null);
-    this.stage.addEventListener("wheel",e=>{if(e.target.closest(".wc-map-preview"))return;e.preventDefault();const box=this.stage.getBoundingClientRect();this.zoom(e.deltaY<0?1.12:1/1.12,e.clientX-box.left,e.clientY-box.top);},{passive:false});
-    this.root.addEventListener("keydown",e=>{if(e.key==="Escape"){this.placing=null;this.closePreview();this.syncEditing();}});
+    this.stage.addEventListener("wheel",e=>{if(e.target.closest(".wc-map-preview,.wc-map-legend,.wc-legend-toggle"))return;e.preventDefault();const box=this.stage.getBoundingClientRect();this.zoom(e.deltaY<0?1.12:1/1.12,e.clientX-box.left,e.clientY-box.top);},{passive:false});
+    this.root.addEventListener("keydown",e=>{
+      if(e.key!=="Escape")return;
+      if(!this.legend.hidden){
+        e.stopPropagation();e.preventDefault();this.toggleLegend(false);return;
+      }
+      this.placing=null;this.closePreview();this.syncEditing();
+    });
     this.observer=new ResizeObserver(()=>this.position());this.observer.observe(this.stage);this.syncEditing();this.drawPins().catch(report);
+  }
+  buildLegend(){
+    const panel=this.legend=node("section","wc-map-legend");
+    panel.id="wc-legend-"+uid();panel.hidden=true;
+    panel.setAttribute("aria-label","Легенда карты");
+    const toggle=this.legendButton=button("Легенда",()=>this.toggleLegend(panel.hidden),{
+      cls:"wc-legend-toggle",icon:"map"
+    });
+    toggle.setAttribute("aria-expanded","false");
+    toggle.setAttribute("aria-controls",panel.id);
+    const header=node("header","wc-legend-header");
+    this.legendClose=button("",()=>this.toggleLegend(false),{icon:"xmark",title:"Закрыть легенду"});
+    header.append(node("h2","","Легенда карты"),this.legendClose);
+    panel.append(header);this.stage.append(toggle,panel);
+  }
+  toggleLegend(open,restoreFocus=true){
+    if(open){
+      this.closePreview();
+      if(!this.legendList){
+        this.legendList=pinCatalogue();
+        this.legendList.tabIndex=0;
+        this.legend.append(this.legendList);
+      }
+    }
+    this.legend.hidden=!open;
+    this.legendButton.setAttribute("aria-expanded",String(open));
+    if(open)this.legendClose.focus({preventScroll:true});
+    else if(restoreFocus)this.legendButton.focus({preventScroll:true});
   }
   destroy(){this.dead=true;this.previews++;this.observer?.disconnect();}
   fit(){this.state.zoom=1;this.state.x=null;this.state.y=null;this.position();}
@@ -47,7 +113,7 @@ export class MapView {
   point(x,y){const s=this.scale();return {x:Math.max(0,Math.min(1,(x-this.state.x)/(this.w*s))),y:Math.max(0,Math.min(1,(y-this.state.y)/(this.h*s)))};}
   zoom(factor,x=this.stage.clientWidth/2,y=this.stage.clientHeight/2){if(!this.w)return;const old=this.state.zoom||1,next=Math.max(1,Math.min(5,old*factor));this.state.x=x-(x-this.state.x)*next/old;this.state.y=y-(y-this.state.y)*next/old;this.state.zoom=next;this.position();}
   syncEditing(){this.bar.hidden=!this.editing;this.stage.dataset.editing=String(this.editing);this.stage.dataset.placing=String(Boolean(this.placing));if(this.editButton){this.editButton.querySelector("span").textContent=this.editing?"Готово":"Редактировать карту";this.editButton.setAttribute("aria-pressed",String(this.editing));}this.addPin.setAttribute("aria-pressed",String(this.placing==="pin"));this.addLabel.setAttribute("aria-pressed",String(this.placing==="label"));this.hint.textContent=this.placing==="label"?"Укажите точку для подписи":this.placing?"Укажите точку для метки":"Метки и подписи можно перетаскивать";this.drawLabels();}
-  place(kind){if(!this.editing||!editable(this.doc))return;this.closePreview();this.placing=this.placing===kind?null:kind;this.syncEditing();}
+  place(kind){if(!this.editing||!editable(this.doc))return;this.closePreview();this.toggleLegend(false,false);this.placing=this.placing===kind?null:kind;this.syncEditing();}
   drag(n,item,kind){let moved=false;n.addEventListener("pointerdown",e=>{if(!this.editing||!editable(this.doc))return;e.stopPropagation();moved=false;const original=copy(item),version=versionOf(this.doc),start={x:e.clientX,y:e.clientY};n.setPointerCapture(e.pointerId);
     const move=e=>{if(Math.hypot(e.clientX-start.x,e.clientY-start.y)>4)moved=true;if(!moved)return;const s=this.scale();item.x=Math.max(0,Math.min(1,original.x+(e.clientX-start.x)/(this.w*s)));item.y=Math.max(0,Math.min(1,original.y+(e.clientY-start.y)/(this.h*s)));this.position();};
     const end=async e=>{n.removeEventListener("pointermove",move);n.removeEventListener("pointerup",end);n.removeEventListener("pointercancel",end);if(!moved)return;if(e.type==="pointercancel"){Object.assign(item,original);this.position();return;}try{await this.persist(this.data,version);}catch(error){Object.assign(item,original);this.position();report(error);}};
@@ -55,15 +121,15 @@ export class MapView {
     });n.addEventListener("click",()=>{if(moved){moved=false;return;}if(this.editing)(kind==="pin"?this.editPin(item):this.editLabel(item));else if(kind==="pin")this.preview(item).catch(report);});
   }
   async drawPins(){const version=++this.previews;const resolved=await Promise.all(this.data.pins.map(async p=>[p.id,await journalTarget(p.uuid)]));if(this.dead||version!==this.previews)return;this.targets=new Map(resolved);this.pins.replaceChildren();
-    for(const p of this.data.pins){if(p.hidden&&!game.user.isGM)continue;if(!this.targets.get(p.id)&&!this.editing)continue;const b=node("button","wc-map-pin");b.type="button";b.dataset.pin=p.id;if(p.hidden){b.classList.add("wc-map-hidden");b.dataset.tooltip="Скрыто от игроков";}b.setAttribute("aria-label",`${p.name} · ${PIN_TYPES[p.type]}`);b.dataset.tooltip=p.name;b.append(mapGlyph(p.type));this.drag(b,p,"pin");this.pins.append(b);}this.position();
+    for(const p of this.data.pins){if(p.hidden&&!game.user.isGM)continue;if(!this.targets.get(p.id)&&!this.editing)continue;const b=node("button","wc-map-pin");b.type="button";b.dataset.pin=p.id;if(p.hidden){b.classList.add("wc-map-hidden");}b.setAttribute("aria-label",`${p.name} · ${PIN_TYPES[p.type]}`);b.dataset.tooltip=p.name+" · "+PIN_TYPES[p.type]+(p.hidden?" · Скрыто от игроков":"");b.append(mapGlyph(p.type));this.drag(b,p,"pin");this.pins.append(b);}this.position();
   }
   drawLabels(){this.labels.replaceChildren();for(const l of this.data.labels){if(l.hidden&&!game.user.isGM)continue;const n=node(this.editing?"button":"span","wc-map-label",l.text);if(this.editing){n.type="button";n.setAttribute("aria-label",`Редактировать подпись: ${l.text}`);this.drag(n,l,"label");}if(l.hidden)n.classList.add("wc-map-hidden");n.dataset.label=l.id;this.labels.append(n);}this.position();}
   labelStyle(n,l,zoom=1){Object.assign(n.style,{fontFamily:"Georgia, 'Times New Roman', serif",fontSize:`${l.size*zoom}px`,fontWeight:l.bold?"700":"400",fontStyle:l.italic?"italic":"normal",textAlign:l.align,color:l.color,textShadow:l.outline?"-1px 0 #16130eb0,1px 0 #16130eb0,0 -1px #16130eb0,0 1px #16130eb0":"none"});}
   async persist(data,version){await this.app.perform(()=>saveMap(this.doc,data,version));}
   editPin(pin){if(!editable(this.doc)||(pin.hidden&&!game.user.isGM))return;const data=copy(this.data),version=versionOf(this.doc),draft={id:pin.id||uid(),type:"interest",name:"",uuid:"",...pin};
-    new CodexForm({title:pin.id?"Редактировать метку":"Новая метка",position:{width:500,height:650},build:fields=>{
+    new CodexForm({title:pin.id?"Редактировать метку":"Новая метка",position:{width:540,height:Math.min(740,Math.max(420,(globalThis.innerHeight||780)-40))},build:fields=>{
       this.visibilityField(fields,draft);const name=field("Название",draft.name,{required:true});name.input.maxLength=150;fields.append(name.wrap);
-      const types=node("div","wc-pin-types");const draw=()=>{types.replaceChildren();for(const [key,title] of Object.entries(PIN_TYPES)){const b=button(title,()=>{draft.type=key;draw();},{cls:"wc-pin-type"});b.prepend(mapGlyph(key));b.setAttribute("aria-pressed",String(draft.type===key));types.append(b);}};draw();fields.append(types);
+      fields.append(pinCatalogue(draft));
       const choices={"":"Выберите журнал"};for(const d of game.journal.filter(d=>readable(d)&&meta(d)?.section!=="maps"))choices[d.uuid]=d.name;
       const journal=selectField("Журнал",choices,draft.uuid),uuid=field("UUID журнала или текстовой страницы",draft.uuid,{required:true});journal.input.addEventListener("change",()=>{uuid.input.value=journal.input.value;if(!name.input.value.trim())name.input.value=game.journal.find(d=>d.uuid===journal.input.value)?.name||"";});
       fields.append(journal.wrap,uuid.wrap,node("p","wc-note","Можно перетащить журнал из панели Foundry в поле UUID."));uuid.input.addEventListener("dragover",e=>e.preventDefault());uuid.input.addEventListener("drop",e=>{e.preventDefault();try{const d=JSON.parse(e.dataTransfer.getData("text/plain"));if(d.uuid)uuid.input.value=d.uuid;}catch{}});
@@ -84,7 +150,7 @@ export class MapView {
   async preview(pin){this.closePreview();const doc=await journalTarget(pin.uuid);if(!doc)throw new Error("Журнал недоступен.");if(this.dead)return;
     const entry=targetEntry(doc),m=meta(entry),wrap=node("section","wc-map-preview"),header=node("header"),article=node("article","wc-prose");wrap.setAttribute("role","dialog");wrap.setAttribute("aria-label",doc.name);header.append(node("span","wc-note",PIN_TYPES[pin.type]),button("",()=>this.closePreview(),{icon:"xmark",title:"Закрыть просмотр"}));article.append(node("h2","",doc.name));if(m?.subtitle)article.append(node("p","wc-subtitle",m.subtitle));const body=node("div");body.innerHTML=await enrichedBody(targetBody(doc),doc);article.append(body);
     if(m?.section==="quests"&&m.quest?.objectives?.length){article.append(node("h3","","Цели задания"));const list=node("ul","wc-objectives");for(const o of m.quest.objectives){const li=node("li");li.dataset.state=o.state;li.append(icon(o.state==="done"?"circle-check":o.state==="failed"?"circle-xmark":"circle"),node("span","",o.text));list.append(li);}article.append(list);}
-    activateLinks(body,uuid=>this.openFull(uuid));const footer=node("footer","wc-actions");footer.append(button("К карте",()=>this.closePreview()),button("Открыть журнал",()=>this.openFull(doc.uuid),{cls:"wc-primary"}));wrap.append(header,article,footer);this.stage.append(wrap);this.previewRoot=wrap;header.querySelector("button").focus();
+    activateLinks(body,uuid=>this.openFull(uuid));const footer=node("footer","wc-actions");footer.append(button("К карте",()=>this.closePreview()),button("Открыть журнал",()=>this.openFull(doc.uuid),{cls:"wc-primary"}));wrap.append(header,article,footer);if(this.dead||this.editing)return;this.toggleLegend(false,false);this.stage.append(wrap);this.previewRoot=wrap;header.querySelector("button").focus();
   }
   async openFull(uuid){if(document.fullscreenElement===this.root)await document.exitFullscreen();const doc=await journalTarget(uuid);if(!doc)throw new Error("Журнал недоступен.");const entry=targetEntry(doc);if(meta(entry)?.kind==="record")await this.app.openFromMap(doc.uuid,this.doc.id);else await (doc.sheet||entry.sheet).render({force:true});}
   visibilityField(fields,draft){if(!game.user.isGM)return;const wrap=node("label","wc-checkline"),input=node("input");input.type="checkbox";input.checked=Boolean(draft.hidden);input.setAttribute("aria-label","Скрыть от игроков");input.addEventListener("change",()=>draft.hidden=input.checked);wrap.append(input,node("span","","Скрыть от игроков"));fields.append(wrap);}

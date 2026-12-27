@@ -4,7 +4,14 @@ export const SECTIONS = Object.freeze({quests:"Задания",world:"Мир",ch
 // Heroes share the journal model but have a secondary entry beside player diaries.
 export const CATALOGS = Object.freeze({...SECTIONS,heroes:"Герои"});
 export const ICONS = {world:"globe",characters:"user",heroes:"medal",locations:"location-dot",factions:"flag",quests:"scroll",bestiary:"paw",maps:"map"};
-export const PIN_TYPES={village:"Деревня",fortress:"Крепость",city:"Город",capital:"Столица",interest:"Место интереса",unknown:"Неизвестное",camp:"Военный лагерь",tomb:"Гробница",cave:"Пещера",monster:"Гнездо чудовищ",ruins:"Руины города"};
+// Stable keys are stored in JournalEntry flags. The legend and the picker share this catalogue.
+export const PIN_GROUPS = [
+  ["Поселения и укрепления",{village:"Деревня", town:"Посёлок", city:"Город", capital:"Столица", fortress:"Крепость"}],
+  ["Места и постройки",{port:"Порт", bridge:"Мост", camp:"Лагерь", temple:"Храм", tower:"Башня"}],
+  ["Древности и подземелья",{cave:"Пещера", ruins:"Руины", mine:"Шахта", tomb:"Гробница", portal:"Портал"}],
+  ["Путевые отметки",{interest:"Ориентир", quest:"Задание", treasure:"Клад", danger:"Опасность", unknown:"Неизвестно", monster:"Гнездо чудовищ"}]
+];
+export const PIN_TYPES = Object.freeze(Object.assign({},...PIN_GROUPS.map(([,types])=>types)));
 export const LEVELS = {0:"Нет доступа",1:"Ограниченный",2:"Наблюдатель",3:"Владелец"};
 export const QUEST_STATES = {available:"Доступно",active:"В работе",completed:"Завершено",failed:"Провалено"};
 export const OBJECTIVE_STATES = {todo:"Не выполнена",done:"Выполнена",failed:"Провалена",skipped:"Пропущена"};
