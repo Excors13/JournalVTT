@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+
+export async function checkAtlas(page){
+  const [uuid,pageUuid]=await page.evaluate(async()=>{
+    const store=await import("/scripts/store.js");
+    const doc=await store.createRecord({name:"Atlas",section:"maps",image:"/assets/demo-map.svg"},"");
+    const target=game.journal.get(fixture.recordId),uuid=target.uuid;
+    const secret=await JournalEntry.create({name:"Private",ownership:{default:0},pages:[]});
+    await store.saveMap(doc,{
+      labels:[
+        {id:"main",x:.5,y:.5,text:"Сильвермир\nОзеро",angle:25},
+        {id:"secret",x:.3,y:.3,text:"Forest",uuid:secret.uuid},
+        {id:"hidden",x:.3,y:.7,text:"Hidden",hidden:true,uuid},
+        {id:"lost",x:.7,y:.3,text:"Missing",uuid:"JournalEntry.missing"}
+      ],
+      pins:[{id:"pin",name:"City",type:"city",uuid,x:.64,y:.5}]
+    },store.versionOf(doc));
+    await game.modules.get("world-codex").api.open(doc.uuid);
+    return [uuid,target.pages[0].uuid];
+  });
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const label=page.locator('[data-label="main"]'),pin=page.locator(".wc-map-pin");
+  const journal=page.locator('.wc-modal-fields select[aria-label="Журнал"]');
+  const uuidField=page.getByLabel("UUID журнала или текстовой страницы",{exact:true});
+  const preview=page.locator(".wc-map-preview"),image=page.locator(".wc-map-image");
+  await pin.waitFor();await image.waitFor();
+  assert.equal(await label.evaluate(n=>n.tagName),"SPAN");
+  const edit=async()=>{
+    await button("Редактировать карту").click();
+    await label.click();
+  };
+  const save=async()=>{
+    await button("Сохранить").click();
+    await journal.waitFor({state:"detached"});
+    await button("Готово").click();
+    await pin.waitFor();
+  };
+  await edit();
+  await journal.selectOption(uuid);
+  assert.equal(await uuidField.inputValue(),uuid);
+  await save();
+  assert.equal(await label.evaluate(n=>n.tagName),"BUTTON");
+  await label.click();
+  assert.match(await preview.innerText(),/Find the camp/);
+  await button("Открыть журнал").click();
+  await button("К карте").click();
+  await pin.waitFor();
+  await pin.click();
+  assert.match(await preview.innerText(),/Find the camp/);
+  await button("К карте").click();
+  const pinWidth=(await pin.boundingBox()).width;
+  const aligned=async()=>{
+    const a=await image.boundingBox(),b=await label.boundingBox(),p=await pin.boundingBox();
+    assert(Math.abs(a.x+a.width*.5-b.x-b.width/2)<.3);
+    assert(Math.abs(a.y+a.height*.5-b.y-b.height/2)<.3);
+    assert(Math.abs(a.x+a.width*.64-p.x-p.width/2)<.3);
+    assert(Math.abs(p.width-pinWidth)<.3);
+  };
+  for(let i=0;i<8;i++){await button("Увеличить масштаб").click();await aligned();}
+  await button("Вписать карту").click();
+  await button("Увеличить масштаб").click();
+  const {x,y,width,height}=await label.boundingBox(),mx=x+width/2,my=y+height/2;
+  await page.mouse.move(mx,my);await page.mouse.down();
+  await page.mouse.move(mx+30,my+15,{steps:4});
+  await label.evaluate(n=>{
+    const r=n.getBoundingClientRect();
+    n.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,clientX:r.x+r.width/2,clientY:r.y+r.height/2,deltaY:-90}));
+  });
+  const before=await image.boundingBox();
+  await page.mouse.move(mx+40,my+15);await page.mouse.up();
+  const after=await image.boundingBox();
+  assert(Math.abs(after.x-before.x-10)<1,"pan must continue from zoomed coordinates");
+  await aligned();
+  assert.equal(await preview.count(),0);
+  await button("Вписать карту").click();
+  await edit();
+  await uuidField.evaluate((n,uuid)=>{
+    const dataTransfer=new DataTransfer();
+    dataTransfer.setData("text/plain",JSON.stringify({uuid}));
+    n.dispatchEvent(new DragEvent("drop",{dataTransfer,bubbles:true,cancelable:true}));
+  },pageUuid);
+  assert.equal(await journal.inputValue(),pageUuid);
+  await save();
+  await label.click();
+  assert.match(await preview.innerText(),/Find the camp/);
+  await button("К карте").click();
+  await edit();await journal.selectOption("");
+  assert.equal(await uuidField.inputValue(),"");
+  await save();
+  assert.equal(await label.evaluate(n=>n.tagName),"SPAN");
+  await button("Легенда").click();
+  assert.equal(await page.locator(".wc-legend-item").count(),21);
+  await button("Закрыть легенду").click();
+  await button("Редактировать карту").click();
+  const original=await label.boundingBox();
+  await page.mouse.move(original.x+original.width/2,original.y+original.height/2);
+  await page.mouse.down();
+  await page.mouse.move(original.x+original.width/2-30,original.y+original.height/2+20,{steps:5});
+  await page.mouse.up();
+  await page.waitForFunction(()=>game.journal.find(d=>d.name==="Atlas").getFlag("world-codex","data").map.labels[0].x<.5);
+  await button("Готово").click();
+  await image.waitFor();
+  const shifted=await label.boundingBox();
+  assert(Math.abs(shifted.x-original.x+30)<1&&Math.abs(shifted.y-original.y-20)<1);
+  assert.equal(await journal.count(),0);
+  await page.evaluate(async()=>{
+    const doc=game.journal.find(d=>d.name==="Atlas");
+    await doc.update({ownership:{p:2}});
+    game.user=game.users.get("p");
+    await game.modules.get("world-codex").api.open(doc.uuid);
+  });
+  await page.locator('span[data-label="secret"]').waitFor();
+  assert.equal(await page.locator('[data-label="hidden"]').count(),0);
+  assert.equal(await page.locator('span[data-label="lost"]').count(),1);
+  assert.deepEqual(await page.evaluate(()=>errors),[]);
+}

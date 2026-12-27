@@ -18,3 +18,19 @@ test("the atlas contains one local icon for each option, including legacy map pi
   assert.deepEqual(cleanMap({pins}).pins,pins);
   assert.equal(cleanMap({pins:[{...pins[0],type:"missing"}]}).pins[0].type,"interest");
 });
+
+test("optional atlas label links survive map edits and accept legacy plain text",()=>{
+  const text="Сильвермир",uuid="JournalEntry.world.JournalEntryPage.lake";
+  const {labels}=cleanMap({labels:[
+    {id:"old",text,x:.18,y:.64},
+    {id:"linked",text,uuid:" "+uuid+" ",angle:27,hidden:true},
+    {id:"bad",text,uuid:42}
+  ]});
+  assert.deepEqual(labels.map(l=>l.uuid),["",uuid,""]);
+  assert.deepEqual(cleanMap({labels}).labels,labels);
+  const updated=cleanMap({labels:labels.map(l=>({...l,x:.6}))});
+  assert.equal(updated.labels[1].uuid,uuid);
+  assert.equal(updated.labels[1].hidden,true);
+  assert.equal(updated.labels[1].angle,27);
+  assert.equal(cleanMap({labels:[{...labels[1],uuid:""}]}).labels[0].text,text);
+});

@@ -1,7 +1,8 @@
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';import {fileURLToPath} from 'node:url';
 import {chromium,firefox,webkit} from 'playwright';
+import {checkAtlas} from './browser-atlas.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)),harness=await fs.readFile(path.join(root,'tests/browser-harness.html'));
-const server=http.createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end(harness);return;}const data=await fs.readFile(path.join(root,pathname));res.setHeader('Content-Type',pathname.endsWith('.js')||pathname.endsWith('.mjs')?'text/javascript':pathname.endsWith('.css')?'text/css':pathname.endsWith('.svg')?'image/svg+xml':'text/plain');res.end(data);}catch{res.statusCode=404;res.end('not found');}});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;
+const server=http.createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end(harness);return;}const data=await fs.readFile(path.join(root,pathname.replace('/modules/world-codex/','/')));res.setHeader('Content-Type',pathname.endsWith('.js')||pathname.endsWith('.mjs')?'text/javascript':pathname.endsWith('.css')?'text/css':pathname.endsWith('.svg')?'image/svg+xml':'text/plain');res.end(data);}catch{res.statusCode=404;res.end('not found');}});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;
 async function ready(page,url,waitForRuntime=true){
  await page.goto(url);await page.waitForFunction(()=>window.testReady||window.harnessError);assert.equal(await page.evaluate(()=>window.harnessError),undefined);
  if(waitForRuntime){await page.waitForFunction(()=>game.modules.get('world-codex').api?.loader?.state==='ready');}
@@ -158,6 +159,11 @@ for(const [engine,name] of [[chromium,'Chromium'],[firefox,'Firefox'],[webkit,'W
    }
    assert.deepEqual(await page.evaluate(()=>errors),[]);results.push({browser:name,case:`fresh ${role}: launch, hide, typing, rebind, menus, GM-only access badges, heroes, separate image editor, crop controls, cancellation, save, native image opening, copy UUID/reference, unsaved record guards, nonblocking portraits and one request across five redraws, native offline edit/create and stale online GM guard`,passed:true});await ctx.close();
   }
+  const atlas=await browser.newPage();
+  await ready(atlas,base+'/?role=gm');
+  await checkAtlas(atlas);
+  results.push({browser:name,case:'atlas label links, permissions, pan during zoom and fixed pin size',passed:true});
+  await atlas.close();
   const ctx=await browser.newContext(),failed=await ctx.newPage();let attempts=0;
   await failed.route('**/scripts/runtime.js?*',async route=>{attempts++;if(attempts<=2)await route.fulfill({status:429,body:'Too Many Requests',contentType:'text/plain'});else await route.continue();});
   await ready(failed,base+'/',false);assert(await failed.evaluate(()=>game.ready));
