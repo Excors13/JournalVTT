@@ -19,7 +19,7 @@ export async function checkAtlas(page){
     return [uuid,target.pages[0].uuid];
   });
   const button=name=>page.getByRole("button",{name,exact:true});
-  const label=page.locator('[data-label="main"]'),pin=page.locator(".wc-map-pin");
+  const label=page.locator('[data-label="main"]'),pin=page.locator('[data-pin="pin"]');
   const journal=page.locator('.wc-modal-fields select[aria-label="Журнал"]');
   const uuidField=page.getByLabel("UUID журнала или текстовой страницы",{exact:true});
   const preview=page.locator(".wc-map-preview"),image=page.locator(".wc-map-image");
@@ -28,6 +28,7 @@ export async function checkAtlas(page){
   const edit=async()=>{
     await button("Редактировать карту").click();
     await label.click();
+    await button("Свойства подписи").click();
   };
   const save=async()=>{
     await button("Сохранить").click();
@@ -103,6 +104,58 @@ export async function checkAtlas(page){
   const shifted=await label.boundingBox();
   assert(Math.abs(shifted.x-original.x+30)<1&&Math.abs(shifted.y-original.y-20)<1);
   assert.equal(await journal.count(),0);
+  await button("Редактировать карту").click();
+  await button("Добавить метку").click();
+  const stage=page.locator(".wc-map-stage");
+  await stage.click({position:{x:105,y:195}});
+  await page.getByLabel("Название",{exact:true}).fill("Брод");
+  assert.equal(await uuidField.inputValue(),"");
+  await save();
+  const ford=page.locator('.wc-map-pin[aria-label^="Брод"]');
+  await ford.waitFor();
+  assert.equal(await ford.evaluate(n=>n.tagName),"SPAN");
+  await ford.click();
+  assert.equal(await preview.count(),0);
+  await button("Редактировать карту").click();
+  await button("Увеличить масштаб").click();
+  await label.click();
+  const frame=page.locator(".wc-label-frame");
+  await frame.waitFor();
+  const center=async loc=>{
+    const b=await loc.boundingBox();
+    return [b.x+b.width/2,b.y+b.height/2];
+  };
+  const initial=await center(label);
+  const gesture=async(key,scale,turn=0,cancel=false)=>{
+    const [x,y]=await center(label),[hx,hy]=await center(frame.locator('[data-handle="'+key+'"]'));
+    const dx=hx-x,dy=hy-y;
+    await page.mouse.move(hx,hy);await page.mouse.down();
+    await page.mouse.move(x+scale*(dx*Math.cos(turn)-dy*Math.sin(turn)),y+scale*(dy*Math.cos(turn)+dx*Math.sin(turn)),{steps:8});
+    if(cancel)await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await frame.waitFor();
+    const [ax,ay]=await center(label);
+    assert(Math.hypot(ax-initial[0],ay-initial[1])<1,"stable centre "+JSON.stringify({initial,ax,ay,key}));
+  };
+  const saved=()=>page.evaluate(()=>game.journal.find(d=>d.name==="Atlas").getFlag("world-codex","data").map.labels[0]);
+  const orig=await saved();
+  const plane=await image.elementHandle();
+  await gesture("rotate",1,Math.PI/2);
+  assert(Math.abs((await saved()).angle-orig.angle-90)<=1);
+  await gesture("se",1.5);
+  assert(Math.abs((await saved()).size-orig.size*1.5)<=1);
+  await gesture("e",.75);
+  const adjusted=await saved();
+  assert(await plane.evaluate(n=>n.isConnected),"transform should preserve map viewport");
+  assert(adjusted.width>36);
+  await gesture("rotate",1,-1,true);
+  assert.deepEqual(await saved(),adjusted);
+  await label.dblclick();
+  assert.equal(await page.getByLabel("Ширина, px при 100%").inputValue(),String(adjusted.width));
+  await button("Отмена").click();
+  await button("Готово").click();
+  assert.equal(await frame.count(),0);
+  assert.equal(await label.evaluate(n=>n.style.width),adjusted.width+"px");
   await page.evaluate(async()=>{
     const doc=game.journal.find(d=>d.name==="Atlas");
     await doc.update({ownership:{p:2}});
@@ -110,6 +163,7 @@ export async function checkAtlas(page){
     await game.modules.get("world-codex").api.open(doc.uuid);
   });
   await page.locator('span[data-label="secret"]').waitFor();
+  await ford.waitFor();
   assert.equal(await page.locator('[data-label="hidden"]').count(),0);
   assert.equal(await page.locator('span[data-label="lost"]').count(),1);
   assert.deepEqual(await page.evaluate(()=>errors),[]);

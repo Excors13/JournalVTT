@@ -1,4 +1,4 @@
-import {ID,PIN_GROUPS,PIN_TYPES,cleanMap,copy,uid} from "./model.js";
+import {ID,PIN_GROUPS,PIN_TYPES,clamp,cleanMap,copy,uid} from "./model.js";
 import {meta,readable,editable,saveMap,versionOf,getBody,textPage} from "./store.js";
 import {node,icon,button,field,selectField,enrichedBody,activateLinks,report} from "./dom.js";
 import {CodexForm} from "./form-app.js";
@@ -6,7 +6,7 @@ import {CodexForm} from "./form-app.js";
 export function mapGlyph(type){
   const img=node("img","wc-map-glyph");
   const key=Object.hasOwn(PIN_TYPES,type)?type:"interest";
-  img.src=`modules/${ID}/assets/icons/${key}.svg?v=1.3.2`;
+  img.src=`modules/${ID}/assets/icons/${key}.svg?v=2.0.4`;
   img.alt="";img.draggable=false;img.setAttribute("aria-hidden","true");return img;
 }
 // The static key never reads the journal, so it cannot disclose secret locations.
@@ -55,8 +55,10 @@ export class MapView {
     this.labels=node("div","wc-map-labels");this.pins=node("div","wc-map-pins");
     this.plane=node("div","wc-map-plane");
     this.plane.append(this.image,this.labels,this.pins);this.stage.append(this.plane);this.root.append(this.stage);
-    this.bar=node("div","wc-map-addbar");this.hint=node("span","wc-note","Метки и подписи можно перетаскивать");
-    this.addPin=button("Добавить метку",()=>this.place("pin"),{icon:"map-pin"});this.addLabel=button("Добавить подпись",()=>this.place("label"),{icon:"font"});this.bar.append(this.hint,this.addPin,this.addLabel);this.stage.append(this.bar);
+    this.bar=node("div","wc-map-addbar");this.hint=node("span","wc-note","Нажмите на подпись для настройки рамки");
+    this.addPin=button("Добавить метку",()=>this.place("pin"),{icon:"map-pin"});this.addLabel=button("Добавить подпись",()=>this.place("label"),{icon:"font"});this.settings=button("Свойства подписи",()=>this.editLabel(this.selection.item),{icon:"pen",title:"Свойства подписи"});
+    this.settings.hidden=true;
+    this.bar.append(this.hint,this.settings,this.addPin,this.addLabel);this.stage.append(this.bar);
     const zoom=node("div","wc-map-zoom");this.zoomText=node("span","","100%");zoom.append(button("",()=>this.zoom(1/1.25),{icon:"minus",title:"Уменьшить масштаб"}),this.zoomText,button("",()=>this.zoom(1.25),{icon:"plus",title:"Увеличить масштаб"}),button("",()=>this.fit(),{icon:"compress",title:"Вписать карту"}));this.stage.append(zoom);
     this.buildLegend();
     this.empty=node("div","wc-map-empty","Выберите изображение карты в свойствах страницы.");this.stage.append(this.empty);
@@ -67,6 +69,7 @@ export class MapView {
       if(!this.w||!e.isPrimary||e.button!==0||e.target.closest(".wc-map-preview,.wc-map-legend,.wc-map-zoom,.wc-map-addbar"))return;
       const link=!this.editing&&e.target.closest("button.wc-map-label");
       if(!link&&e.target.closest("button"))return;
+      this.selectLabel(null);
       const {x,y}=this.local(e);
       if(this.placing){
         const point=this.point(x,y),kind=this.placing;
@@ -94,11 +97,17 @@ export class MapView {
     });
     this.stage.addEventListener("wheel",e=>{
       if(e.target.closest(".wc-map-preview,.wc-map-legend,.wc-legend-toggle"))return;
-      e.preventDefault();const {x,y}=this.local(e);
+      e.preventDefault();if(this.cancelTransform)return;
+      const {x,y}=this.local(e);
       this.zoom(e.deltaY<0?1.12:1/1.12,x,y);
     },{passive:false});
     this.root.addEventListener("keydown",e=>{
       if(e.key!=="Escape")return;
+      if(this.cancelTransform||(this.selection&&this.legend.hidden)){
+        e.stopPropagation();e.preventDefault();
+        if(this.cancelTransform)this.cancelTransform();else this.selectLabel(null);
+        return;
+      }
       if(!this.legend.hidden){
         e.stopPropagation();e.preventDefault();this.toggleLegend(false);return;
       }
@@ -134,7 +143,7 @@ export class MapView {
     if(open)this.legendClose.focus({preventScroll:true});
     else if(restoreFocus)this.legendButton.focus({preventScroll:true});
   }
-  destroy(){this.dead=true;this.previews++;this.observer?.disconnect();}
+  destroy(){this.cancelTransform?.();this.dead=true;this.previews++;this.observer?.disconnect();}
   fit(){this.state.zoom=1;this.state.x=null;this.state.y=null;this.position();}
   local(e){
     const r=this.stage.getBoundingClientRect();
@@ -153,18 +162,21 @@ export class MapView {
     Object.assign(this.plane.style,{width:`${w}px`,height:`${h}px`,
       transform:`translate(${this.state.x}px,${this.state.y}px) scale(${zoom})`});
     this.pins.style.setProperty("--wc-pin-scale",String(1/zoom));
+    this.positionFrame();
     this.zoomText.textContent=`${Math.round(zoom*100)}%`;
   }
   locate(n,p){n.style.left=`${p.x*100}%`;n.style.top=`${p.y*100}%`;}
   point(x,y){const s=this.scale();return {x:Math.max(0,Math.min(1,(x-this.state.x)/(this.w*s))),y:Math.max(0,Math.min(1,(y-this.state.y)/(this.h*s)))};}
   zoom(factor,x=this.stage.clientWidth/2,y=this.stage.clientHeight/2){if(!this.w)return;const old=this.state.zoom||1,next=Math.max(1,Math.min(5,old*factor));this.state.x=x-(x-this.state.x)*next/old;this.state.y=y-(y-this.state.y)*next/old;this.state.zoom=next;this.position();}
-  syncEditing(){this.bar.hidden=!this.editing;this.stage.dataset.editing=String(this.editing);this.stage.dataset.placing=String(Boolean(this.placing));if(this.editButton){this.editButton.querySelector("span").textContent=this.editing?"Готово":"Редактировать карту";this.editButton.setAttribute("aria-pressed",String(this.editing));}this.addPin.setAttribute("aria-pressed",String(this.placing==="pin"));this.addLabel.setAttribute("aria-pressed",String(this.placing==="label"));this.hint.textContent=this.placing==="label"?"Укажите точку для подписи":this.placing?"Укажите точку для метки":"Метки и подписи можно перетаскивать";this.drawLabels();}
+  syncEditing(){if(!this.editing||this.placing)this.selectLabel(null);this.bar.hidden=!this.editing;this.stage.dataset.editing=String(this.editing);this.stage.dataset.placing=String(Boolean(this.placing));if(this.editButton){this.editButton.querySelector("span").textContent=this.editing?"Готово":"Редактировать карту";this.editButton.setAttribute("aria-pressed",String(this.editing));}this.addPin.setAttribute("aria-pressed",String(this.placing==="pin"));this.addLabel.setAttribute("aria-pressed",String(this.placing==="label"));this.hint.textContent=this.placing==="label"?"Укажите точку для подписи":this.placing?"Укажите точку для метки":"Нажмите на подпись для настройки рамки";this.drawLabels();}
   place(kind){if(!this.editing||!editable(this.doc))return;this.closePreview();this.toggleLegend(false,false);this.placing=this.placing===kind?null:kind;this.syncEditing();}
   drag(n,item,kind){
     let moved=false;
     n.addEventListener("pointerdown",e=>{
-      if(!this.editing||!editable(this.doc)||!this.w||e.button!==0||!e.isPrimary)return;
+      if(!this.editing||this.app.saving||!editable(this.doc)||!this.w||e.button!==0||!e.isPrimary)return;
       e.stopPropagation();moved=false;
+      if(kind==="label")this.selectLabel(n,item);
+      else this.selectLabel(null);
       const original=copy(item),version=versionOf(this.doc),start=this.local(e),id=e.pointerId;
       const anchor=this.point(start.x,start.y);
       n.setPointerCapture(id);
@@ -176,24 +188,26 @@ export class MapView {
         const point=this.point(x,y);
         item.x=Math.max(0,Math.min(1,original.x+point.x-anchor.x));
         item.y=Math.max(0,Math.min(1,original.y+point.y-anchor.y));
-        this.locate(n,item);
+        this.locate(n,item);if(kind==="label")this.positionFrame();
       };
       const end=async e=>{
         if(e.pointerId!==id)return;
         n.removeEventListener("pointermove",move);
         for(const name of ["pointerup","pointercancel","lostpointercapture"])n.removeEventListener(name,end);
         if(!moved)return;
-        const restore=()=>{Object.assign(item,original);this.locate(n,item);};
+        const restore=()=>{Object.assign(item,original);this.locate(n,item);if(kind==="label")this.positionFrame();};
         if(e.type!=="pointerup"){restore();return;}
-        try{await this.persist(this.data,version);}catch(error){restore();report(error);}
+        try{await this.persist(this.data,version,false);}catch(error){restore();report(error);}
       };
       n.addEventListener("pointermove",move);
       for(const name of ["pointerup","pointercancel","lostpointercapture"])n.addEventListener(name,end);
     });
     n.addEventListener("click",e=>{
       if(e.detail&&(moved||this.suppressClick===n)){moved=false;this.suppressClick=null;return;}
-      if(this.editing)kind==="pin"?this.editPin(item):this.editLabel(item);
-      else this.preview(item).catch(report);
+      if(!this.editing){if(item.uuid)this.preview(item).catch(report);return;}
+      if(kind==="pin")this.editPin(item);
+      else if(e.detail===2||e.detail===0)this.editLabel(item);
+      else this.selectLabel(n,item);
     });
   }
   async drawPins(){
@@ -205,10 +219,15 @@ export class MapView {
     if(this.dead||version!==this.previews)return;
     this.targets=new Map(resolved);this.pins.replaceChildren();
     if(!this.editing)this.drawLabels();
-    for(const p of this.data.pins){if(p.hidden&&!game.user.isGM)continue;if(!this.targets.get(p.id)&&!this.editing)continue;const b=node("button","wc-map-pin");b.type="button";b.dataset.pin=p.id;if(p.hidden){b.classList.add("wc-map-hidden");}b.setAttribute("aria-label",`${p.name} · ${PIN_TYPES[p.type]}`);b.dataset.tooltip=p.name+" · "+PIN_TYPES[p.type]+(p.hidden?" · Скрыто от игроков":"");b.append(mapGlyph(p.type));this.locate(b,p);this.drag(b,p,"pin");this.pins.append(b);}this.position();
+    for(const p of this.data.pins){if(p.hidden&&!game.user.isGM)continue;if(p.uuid&&!this.targets.get(p.id)&&!this.editing)continue;
+      const active=this.editing||Boolean(p.uuid);
+      const b=node(active?"button":"span","wc-map-pin");
+      if(active)b.type="button";else b.setAttribute("role","img");
+      b.dataset.pin=p.id;if(p.hidden){b.classList.add("wc-map-hidden");}b.setAttribute("aria-label",`${p.name} · ${PIN_TYPES[p.type]}`);b.dataset.tooltip=p.name+" · "+PIN_TYPES[p.type]+(p.hidden?" · Скрыто от игроков":"");b.append(mapGlyph(p.type));this.locate(b,p);if(active)this.drag(b,p,"pin");this.pins.append(b);}this.position();
   }
   drawLabels(){
     this.labels.replaceChildren();
+    this.selection=null;this.frame?.remove();this.frame=null;this.settings.hidden=true;
     for(const l of this.data.labels){
       if(l.hidden&&!game.user.isGM)continue;
       const active=this.editing||isLabelTarget(this.targets.get(l.id));
@@ -220,17 +239,114 @@ export class MapView {
       }
       if(l.hidden)n.classList.add("wc-map-hidden");
       n.dataset.label=l.id;this.locate(n,l);
-      n.style.transform=`translate(-50%,-50%) rotate(${l.angle}deg)`;
-      this.labelStyle(n,l);this.labels.append(n);
+      this.styleLabel(n,l);this.labels.append(n);
+      if(this.editing&&this.state.selectedLabel===l.id)this.selectLabel(n,l);
     }
   }
   labelStyle(n,l){Object.assign(n.style,{fontFamily:"Georgia, 'Times New Roman', serif",fontSize:`${l.size}px`,fontWeight:l.bold?"700":"400",fontStyle:l.italic?"italic":"normal",textAlign:l.align,color:l.color,textShadow:l.outline?"-1px 0 #16130eb0,1px 0 #16130eb0,0 -1px #16130eb0,0 1px #16130eb0":"none"});}
-  async persist(data,version){await this.app.perform(()=>saveMap(this.doc,data,version));}
+  styleLabel(n,l){
+    this.labelStyle(n,l);
+    Object.assign(n.style,{
+      transform:`translate(-50%,-50%) rotate(${l.angle}deg)`,
+      width:l.width?`${l.width}px`:"max-content",
+      whiteSpace:l.width?"pre-wrap":"pre",overflowWrap:"anywhere"
+    });
+  }
+  selectLabel(n,item){
+    if(n&&this.selection?.n===n)return;
+    this.cancelTransform?.();
+    this.frame?.remove();this.frame=null;
+    this.selection=null;this.state.selectedLabel=null;this.settings.hidden=true;
+    this.hint.textContent="Нажмите на подпись для настройки рамки";
+    if(!n||!this.editing)return;
+    this.selection={n,item};this.state.selectedLabel=item.id;
+    this.settings.hidden=false;
+    this.hint.textContent="Углы — размер, бока — ширина, круг — поворот";
+    const frame=this.frame=node("div","wc-label-frame");
+    for(const key of ["nw","ne","se","sw","w","e","rotate"]){
+      const handle=node("span","wc-label-handle");
+      handle.dataset.handle=key;
+      handle.title=key==="rotate"?"Повернуть · Shift — шаг 15°":key.length===1?"Изменить ширину":"Изменить размер текста";
+      if(key==="rotate")handle.textContent="↻";
+      handle.addEventListener("pointerdown",e=>this.transformLabel(e,key));
+      frame.append(handle);
+    }
+    frame.hidden=true;this.stage.append(frame);this.positionFrame();
+  }
+  // Keep the controls in screen pixels and the actual text in the map plane.
+  positionFrame(){
+    if(!this.frame||!this.w||!this.stage.clientWidth)return;
+    this.frame.hidden=false;
+    const {n,item}=this.selection,zoom=this.state.zoom||1;
+    const x=this.state.x+item.x*this.w*this.scale(),y=this.state.y+item.y*this.h*this.scale();
+    Object.assign(this.frame.style,{
+      left:x+"px",top:y+"px",width:Math.max(42,n.offsetWidth*zoom+8)+"px",
+      height:Math.max(42,n.offsetHeight*zoom+8)+"px",
+      transform:`translate(-50%,-50%) rotate(${item.angle}deg)`
+    });
+  }
+  transformLabel(e,key){
+    e.stopPropagation();
+    if(!e.isPrimary||e.button!==0||!this.editing||!editable(this.doc)||this.cancelTransform||this.app.saving)return;
+    e.preventDefault();
+    const {n,item}=this.selection,handle=e.currentTarget,id=e.pointerId;
+    const version=versionOf(this.doc),origin=copy(item),start=this.local(e);
+    const cx=this.state.x+origin.x*this.w*this.scale(),cy=this.state.y+origin.y*this.h*this.scale();
+    const zoom=this.state.zoom||1,width=n.offsetWidth,rad=origin.angle*Math.PI/180;
+    const distance=p=>Math.hypot(p.x-cx,p.y-cy);
+    const direction=p=>Math.atan2(p.y-cy,p.x-cx)*180/Math.PI;
+    const update=()=>{this.styleLabel(n,item);this.positionFrame();};
+    const restore=()=>{delete item.width;Object.assign(item,origin);update();};
+    let moved=false;
+    const move=ev=>{
+      if(ev.pointerId!==id)return;
+      const p=this.local(ev),dx=p.x-start.x,dy=p.y-start.y;
+      if(!moved&&Math.hypot(dx,dy)<2)return;
+      moved=true;
+      if(key==="rotate"){
+        const step=ev.shiftKey?15:1;
+        const angle=Math.round((origin.angle+direction(p)-direction(start))/step)*step;
+        item.angle=(angle+540)%360-180;
+      }else if(key.length===1){
+        // Project pointer travel onto the local baseline, even with vertical text.
+        const delta=(dx*Math.cos(rad)+dy*Math.sin(rad))/zoom;
+        item.width=clamp(Math.round(width+(key==="e"?2:-2)*delta),36,4096);
+      }else{
+        item.size=clamp(Math.round(origin.size*distance(p)/Math.max(1,distance(start))),12,64);
+        if(origin.width)item.width=clamp(Math.round(origin.width*item.size/origin.size),36,4096);
+      }
+      update();
+      this.hint.textContent=`${item.size} px · ${item.angle}°`+(item.width?` · ширина ${item.width} px`:"");
+    };
+    const events=["pointerup","pointercancel","lostpointercapture"];
+    const end=async ev=>{
+      if(ev&&ev.pointerId!==id)return;
+      this.cancelTransform=null;
+      handle.removeEventListener("pointermove",move);
+      for(const type of events)handle.removeEventListener(type,end);
+      if(handle.hasPointerCapture(id))handle.releasePointerCapture(id);
+      this.hint.textContent="Углы — размер, бока — ширина, круг — поворот";
+      if(!moved)return;
+      if(ev?.type!=="pointerup"){restore();return;}
+      if(["angle","size","width"].every(k=>origin[k]===item[k]))return;
+      try{await this.persist(this.data,version,false);}catch(error){restore();report(error);}
+    };
+    n.focus({preventScroll:true});
+    this.cancelTransform=()=>end();
+    handle.setPointerCapture(id);
+    handle.addEventListener("pointermove",move);
+    for(const type of events)handle.addEventListener(type,end);
+  }
+  // Pointer gestures already updated the live elements. Keep the viewport, focus
+  // and fullscreen root in place when committing their new geometry.
+  async persist(data,version,redraw=true){
+    await this.app.perform(()=>saveMap(this.doc,data,version),{redraw});
+  }
   journalFields(fields,value,name=null){
-    const choices={"":name?"Выберите журнал":"Без привязки"};
+    const choices={"":"Без привязки"};
     for(const d of game.journal.filter(d=>readable(d)&&meta(d)?.section!=="maps"))choices[d.uuid]=d.name;
     const journal=selectField("Журнал",choices,value);
-    const uuid=field("UUID журнала или текстовой страницы",value,{required:Boolean(name)});
+    const uuid=field("UUID журнала или текстовой страницы",value);
     uuid.input.maxLength=1000;
     const custom=node("option","","По UUID");
     const sync=()=>{
@@ -265,21 +381,27 @@ export class MapView {
       fields.append(pinCatalogue(draft));
       const uuid=this.journalFields(fields,draft.uuid,name.input);
       return ()=>({...draft,name:name.input.value.trim(),uuid:uuid.value.trim()});
-    },save:async p=>{if(!await journalTarget(p.uuid))throw new Error("Выберите доступный журнал или текстовую страницу.");if(!p.name)throw new Error("Введите название.");const i=data.pins.findIndex(x=>x.id===p.id);if(i<0)data.pins.push(p);else data.pins[i]=p;await this.persist(data,version);},remove:pin.id?()=>this.persist({...data,pins:data.pins.filter(p=>p.id!==pin.id)},version):undefined}).render({force:true});
+    },save:async p=>{if(p.uuid&&!await journalTarget(p.uuid))throw new Error("Выберите доступный журнал или текстовую страницу.");if(!p.name)throw new Error("Введите название.");const i=data.pins.findIndex(x=>x.id===p.id);if(i<0)data.pins.push(p);else data.pins[i]=p;await this.persist(data,version);},remove:pin.id?()=>this.persist({...data,pins:data.pins.filter(p=>p.id!==pin.id)},version):undefined}).render({force:true});
   }
   editLabel(label){if(!editable(this.doc)||(label.hidden&&!game.user.isGM))return;const data=copy(this.data),version=versionOf(this.doc),draft={id:label.id||uid(),text:"",uuid:"",size:22,bold:false,italic:false,align:"center",angle:0,color:"#f0e8d4",outline:true,...label};
     new CodexForm({title:label.id?"Редактировать подпись":"Новая подпись",position:{width:500,height:Math.min(760,Math.max(420,(globalThis.innerHeight||800)-40))},build:fields=>{
       this.visibilityField(fields,draft);fields.append(node("p","wc-note","Georgia · единый шрифт карты"));const text=field("Текст подписи",draft.text,{tag:"textarea",rows:2,required:true});text.input.maxLength=500;fields.append(text.wrap);
       const format=node("div","wc-actions wc-label-format");for(const [key,title,glyph] of [["bold","Жирный","bold"],["italic","Курсив","italic"]]){const b=button(title,()=>{draft[key]=!draft[key];b.setAttribute("aria-pressed",String(draft[key]));preview();},{icon:glyph});b.setAttribute("aria-pressed",String(draft[key]));format.append(b);}fields.append(format);
       const size=field("Размер, px при 100%",draft.size),angle=field("Поворот, °",draft.angle),color=field("Цвет текста",draft.color),align=selectField("Выравнивание",{left:"Слева",center:"По центру",right:"Справа"},draft.align);size.input.type="number";size.input.min=12;size.input.max=64;size.input.step=1;size.input.required=true;angle.input.type="number";angle.input.min=-180;angle.input.max=180;angle.input.required=true;color.input.type="color";
-      const grid=node("div","wc-label-grid");grid.append(size.wrap,align.wrap,angle.wrap,color.wrap);fields.append(grid);
+      const grid=node("div","wc-label-grid");grid.append(size.wrap,align.wrap,angle.wrap,color.wrap);
+      const width=field("Ширина, px при 100%",draft.width??"");
+      Object.assign(width.input,{type:"number",min:"36",max:"4096",placeholder:"Авто"});
+      grid.append(width.wrap);fields.append(grid);
       const check=node("label","wc-checkline"),outline=node("input");outline.type="checkbox";outline.checked=draft.outline;check.append(outline,node("span","","Обводка для читаемости"));fields.append(check);
       const sample=node("div","wc-label-sample");fields.append(sample);
       const uuid=this.journalFields(fields,draft.uuid);
-      const read=()=>({...draft,uuid:uuid.value.trim(),text:text.input.value.trim(),size:Number(size.input.value),angle:Number(angle.input.value),color:color.input.value,align:align.input.value,outline:outline.checked});const preview=()=>{sample.textContent=text.input.value||"Название на карте";this.labelStyle(sample,read());};fields.addEventListener("input",preview);fields.addEventListener("change",preview);preview();return read;
+      const read=()=>({...draft,uuid:uuid.value.trim(),text:text.input.value.trim(),size:Number(size.input.value),width:width.input.value?Number(width.input.value):undefined,angle:Number(angle.input.value),color:color.input.value,align:align.input.value,outline:outline.checked});const preview=()=>{sample.textContent=text.input.value||"Название на карте";this.labelStyle(sample,read());};fields.addEventListener("input",preview);fields.addEventListener("change",preview);preview();return read;
     },save:async l=>{if(!l.text)throw new Error("Введите подпись.");
       if(l.uuid&&l.uuid!==label.uuid&&!isLabelTarget(await journalTarget(l.uuid)))throw new Error("Выберите доступный журнал или текстовую страницу либо уберите привязку.");
-      const i=data.labels.findIndex(x=>x.id===l.id);if(i<0)data.labels.push(l);else data.labels[i]=l;await this.persist(data,version);},remove:label.id?()=>this.persist({...data,labels:data.labels.filter(l=>l.id!==label.id)},version):undefined}).render({force:true});
+      const i=data.labels.findIndex(x=>x.id===l.id);if(i<0)data.labels.push(l);else data.labels[i]=l;
+      const previous=this.state.selectedLabel;
+      this.state.selectedLabel=l.id;
+      try{await this.persist(data,version);}catch(error){this.state.selectedLabel=previous;throw error;}},remove:label.id?()=>this.persist({...data,labels:data.labels.filter(l=>l.id!==label.id)},version):undefined}).render({force:true});
   }
   closePreview(){this.previewId++;this.previewRoot?.remove();this.previewRoot=null;}
   async preview(item){

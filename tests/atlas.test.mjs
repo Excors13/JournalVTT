@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {PIN_GROUPS,PIN_TYPES,cleanMap} from "../scripts/model.js";
 
+test("standalone markers and optional text widths survive map round trips",()=>{
+  const map=cleanMap({pins:[{id:"a",name:"Брод"},{id:"b",name:" "}],
+    labels:[{id:"auto",text:"A"},{id:"short",text:"B",width:1},
+            {id:"ok",text:"C",width:150,angle:-75},{id:"long",text:"D",width:99999}]});
+  assert.deepEqual(map.pins.map(p=>[p.name,p.uuid]),[["Брод",""]]);
+  assert.deepEqual(map.labels.map(l=>l.width),[undefined,36,150,4096]);
+  assert.deepEqual(cleanMap(map),map);
+});
+
 test("the atlas contains one local icon for each option, including legacy map pins",()=>{
   const keys=PIN_GROUPS.flatMap(([,group])=>Object.keys(group));
   assert.deepEqual(keys,Object.keys(PIN_TYPES));

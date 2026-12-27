@@ -246,6 +246,38 @@
 .wc-app .wc-map-stage[data-editing=false] button.wc-map-label:is(:hover,:focus-visible){text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:.18em;}
 .wc-app .wc-map-stage[data-editing=true] button.wc-map-label{cursor:move;}
 .wc-app .wc-map-stage[data-editing=true] .wc-map-label:hover{outline:1px dashed var(--wc-line);}
+.wc-app .wc-map-stage .wc-map-label{box-sizing:border-box;}
+.wc-app span.wc-map-pin{cursor:grab;}
+.wc-app .wc-label-frame{
+  position:absolute;z-index:2;pointer-events:none;box-sizing:border-box;
+  border:1px solid #f4d18c;box-shadow:0 0 0 1px #24170ec9,inset 0 0 0 1px #24170e80;
+  transform-origin:center;
+}
+.wc-app .wc-label-handle{
+  position:absolute;display:grid;place-items:center;pointer-events:auto;
+  width:20px;height:20px;transform:translate(-50%,-50%);touch-action:none;
+}
+.wc-app .wc-label-handle::before{
+  content:"";width:10px;height:10px;box-sizing:border-box;border:1px solid #28180e;
+  border-radius:2px;background:#ffda93;box-shadow:0 1px 3px #20150bb0;
+}
+.wc-app .wc-label-handle:hover::before{background:#fff5da;}
+.wc-app .wc-label-handle[data-handle=nw]{left:0;top:0;cursor:nwse-resize;}
+.wc-app .wc-label-handle[data-handle=ne]{left:100%;top:0;cursor:nesw-resize;}
+.wc-app .wc-label-handle[data-handle=sw]{left:0;top:100%;cursor:nesw-resize;}
+.wc-app .wc-label-handle[data-handle=se]{left:100%;top:100%;cursor:nwse-resize;}
+.wc-app .wc-label-handle[data-handle=w]{left:0;top:50%;cursor:ew-resize;}
+.wc-app .wc-label-handle[data-handle=e]{left:100%;top:50%;cursor:ew-resize;}
+.wc-app .wc-label-handle[data-handle=rotate]{
+  left:50%;top:-29px;width:25px;height:25px;border:1px solid #f2ce87;
+  border-radius:50%;background:#30221a;color:#ffdf9a;font:18px/1 Georgia,serif;cursor:grab;
+  box-shadow:0 1px 4px #130e09aa;
+}
+.wc-app .wc-label-handle[data-handle=rotate]:active{cursor:grabbing;}
+.wc-app .wc-label-handle[data-handle=rotate]::before{
+  position:absolute;top:100%;width:1px;height:17px;border:none;background:#f2ce87;
+  box-shadow:1px 0 #271b11aa;
+}
 .wc-app .wc-map-stage[data-placing=true]{cursor:crosshair;}
 .wc-app .wc-map-addbar{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 10px;background:var(--wc-surface);border:1px solid var(--wc-line);border-radius:3px;width:max-content;max-width:calc(100% - 24px);flex-wrap:wrap;z-index:3;}
 .wc-app .wc-map-addbar .wc-note{font-size:11px;max-width:145px;}
